@@ -411,29 +411,6 @@ class BaselineRoboPointOracleBestGeoHit:
                 if self.verbose:
                     print(f"[WARN] token={tok} fallback due to error: {e}", flush=True)
 
-            # # debug...
-            # debug_dir = os.path.dirname(self.output_path) or "."
-            # os.makedirs(debug_dir, exist_ok=True)
-            # debug_img_path = os.path.join(debug_dir, "debug_robopoint_selected_view.jpg")
-            # ensure_pil_rgb(sample["images"][view_key]).save(debug_img_path)
-
-            # print("\n[DEBUG] token:", tok)
-            # print("[DEBUG] instruction:", sample["instruction"])
-            # print("[DEBUG] oracle view:", view_key, f"(yaw_deg={yaw_deg:.2f})")
-            # print("[DEBUG] image saved:", debug_img_path)
-            # print("[DEBUG] prompt sent to model:\n")
-            # print(dbg_prompt if dbg_prompt else "<empty prompt>")
-            # print("\n[DEBUG] model raw output:\n")
-            # print(dbg_output_text if dbg_output_text else "<empty output>")
-            # print("\n[DEBUG] parsed points:", dbg_points)
-            # print("[DEBUG] candidate geohit ranking rows:")
-            # for irow, row in enumerate(dbg_rank_rows):
-            #     print(f"  - cand#{irow}: {row}")
-            # print("[DEBUG] selected candidate row:", dbg_selected)
-            # print("[DEBUG] final pred xyz:", pred.tolist(), "| status:", status)
-            # raise SystemExit(0)
-            # # end of debug
-
             p_pred.append(pred.astype(np.float32))
             p_goal.append(goal.astype(np.float32))
             ego2global_xfwd.append(np.asarray(sample.get("ego2global", np.eye(4)), dtype=np.float32))

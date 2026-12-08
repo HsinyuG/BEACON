@@ -1,118 +1,16 @@
 import math
-import torch
-import torch.nn as nn
-from mmengine.model import BaseModule
 
-
-        
-        
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from mmengine.model import BaseModule
-
 from mmdet3d.models.data_preprocessors import Det3DDataPreprocessor
-from xtuner.perception_modules.utils import lss_bev_pool, BEVResNetFPN, ResNetBEV, FPNBEV, LN2d, MiniSECONDEncoderDense, LN3d, BasicBlock3D
-
-import numpy as np
-
-# only seems working verion using bev cross attention, the deformable + anchor verison is not good, just the version B is good. 
-
-
-        # # version B: bev regress
-        # # ---- 6) BEV Feats ----
-        # skip_result_xy = self.xy_from_polar_logits(skip_result)  # (B, 2)
-        # skip_result_bev_coords = self.bev_from_xy(skip_result_xy)  # (B, 2)
-        # target_anchor = self.heatmap_from_bev_coords(bev_coords=skip_result_bev_coords) # B, Dx, Dy
-        # ego_anchor = self.heatmap_from_bev_coords(bev_coords=ego_bev_coords) # B, Dx, Dy
-        # bev_feats_with_anchor = torch.cat([bev_feats, target_anchor.unsqueeze(1), ego_anchor.unsqueeze(1)], dim=1)  # (B, C+2, Dx, Dy)
-
-        # bev_feats_out = self.bev_backbone(bev_feats_with_anchor)    # (B, C+2, Dx, Dy)
-
-        # # --- 7) Motion Refinement Head ---
-        # waypoint_logits = self.waypoint_head(bev_feats_out).permute(0, 2, 3, 1).contiguous()  # (B, Dx, Dy, 6)
-        # return None
-
-        # # ---- 7) Occ Head ----
-        # occ_logits = self.occ_head(bev_feats_out).squeeze(1)  # (B, Dx, Dy)
-
-
-        # # # debug
-        # # import numpy as np
-        # # debug_save_path = f'debug_outputs/debug_lss_result_{self.debug_cnt}.jpg'
-        # # assert bev_feats.shape[0] == 1, "Debug only supports batch size 1."
-        # # bev_np = bev_feats[0, :, :, :].detach().cpu().numpy()  # (C, Dx, Dy)
-        # # bev_non_zero = np.abs(bev_np).sum(axis=0)                  # (Dx, Dy)
-        # # import cv2
-        # # bev_img = cv2.normalize(bev_non_zero, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
-        # # cv2.imwrite(debug_save_path, bev_img)
-        # # occ_result = occ_logits[0, :, :].detach().cpu().numpy()
-        # # occ_result = np.where(occ_result > 0, 1.0, 0.0).astype(np.uint8) * 255
-        # # debug_occ_save_path = f'debug_outputs/debug_occ_result_{self.debug_cnt}.jpg'
-        # # cv2.imwrite(debug_occ_save_path, occ_result)
-        # # print(f"[DEBUG] Saved LSS BEV features to {debug_save_path} and occ result to {debug_occ_save_path}")
-        # # self.debug_cnt += 1
-        # # # exit(0)
-
-        # return occ_logits # (B, Dx, Dy)
-
-
-import torch
-import torch.nn as nn
-from timm.models.vision_transformer import Attention, Mlp
-import numpy as np
-import math
-
-
-# ------------------------------------------------------------
-# Non-trivial blocks to match CogACT style:
-# - PreNorm Transformer block:
-#   norm1: LayerNorm(D, elementwise_affine=False, eps=1e-6)
-#   attn : timm.Attention(D, num_heads=H, qkv_bias=True)
-#   norm2: LayerNorm(D, elementwise_affine=False, eps=1e-6)
-#   mlp  : timm.Mlp(D -> 4D -> D, GELU(approx="tanh"), drop=0)
-#
-# Init (to match CogACT-ish):
-# - All Linear: Xavier uniform, bias=0
-# - Then override some key layers with Normal(0,0.02) (optional)
-# - Final projection(s) often set to 0 for stability (optional)
-# ------------------------------------------------------------
-
-
-# no diffusion anchor head
-        # return score.squeeze(-1) # (B, K)
-
-
-# =========================
-# 0) IMPORT CHANGES (top of file)
-# =========================
-import torch
-import torch.nn as nn
-import torch.nn.functional as F  # <<< ADD (you already use F in ade_soft_anchor_ce_loss)
-from timm.models.vision_transformer import Attention, Mlp
-import numpy as np
-import math
-from diffusers.schedulers import DDIMScheduler  # <<< ADD
-
-
-# =========================
-# 1) ADD THIS CLASS (place it ABOVE AffordanceHead)
-#    (exactly the CogACT timestep embedder you pasted)
-# =========================
-
-# diffusion anchor head
-
-
-# bev affordance
+from mmengine.model import BaseModule
 from torch.cuda.amp import autocast
-    
+
+from xtuner.perception_modules.utils import FPNBEV, LN2d, MiniSECONDEncoderDense, ResNetBEV
 
 
-# special version for ablation
-from diffusers import DDPMScheduler, DPMSolverMultistepScheduler
-from diffusers.models import UNet2DModel
-from mmcv.ops import MultiScaleDeformableAttention
-from torch.utils.checkpoint import checkpoint
 class AffordanceHead(BaseModule):
     def __init__(
         self,
@@ -132,7 +30,6 @@ class AffordanceHead(BaseModule):
         grid_config=dict(
             x=[-6.4, 6.4, 0.1],       # 128
             y=[-6.4, 6.4, 0.1],       # 128
-            # z=[-1.6, 0.2, 1.8],       # 1
             z=[-1.6, 0.3, 1.9],       # 1
             depth=[0.0, 7.2, 0.1],    # 72
         ),
@@ -143,10 +40,8 @@ class AffordanceHead(BaseModule):
         variant=None,
     ):
         super().__init__()
-        # The point-regression MLP (mlpxy / attnxy variants) was called
-        # `bev_cross_attn_xy_head` when the paper checkpoints were trained. It is
-        # named `bev_xy_head` here because mlpxy uses no cross-attention; rename
-        # old keys on load so those checkpoints still load into this layer.
+        # Checkpoints of the point-regression variants (mlpxy, attnxy) name this
+        # layer `bev_cross_attn_xy_head`; map those keys to `bev_xy_head` on load.
         self._register_load_state_dict_pre_hook(self._rename_legacy_xy_head_keys)
         self.grid_config = grid_config
         self.input_size = input_size
@@ -166,11 +61,10 @@ class AffordanceHead(BaseModule):
 
         # 2) Backbone (torch.hub DINOv2, loaded from a LOCAL clone)
         if backbone.get("type", None) == "TorchHubModel":
-            # self.backbone = torch.hub.load(backbone["repo_or_dir"], backbone["model_name"])
             import os
             # DINOv2 is loaded with source="local" from a clone of
             # facebookresearch/dinov2 named `facebookresearch_dinov2_main` under
-            # BEACON_DINOV2_ROOT (defaults to the original container layout).
+            # BEACON_DINOV2_ROOT (default: $BEACON_MODEL_ROOT/DINOv2).
             dinov2_root = os.environ.get(
                 "BEACON_DINOV2_ROOT",
                 os.path.join(os.environ.get("BEACON_MODEL_ROOT", "/model"), "DINOv2"),
@@ -200,15 +94,10 @@ class AffordanceHead(BaseModule):
         # 3) Minimal replacement for "use only P(0)" from ViTDetFPN:
         #    a simple 1x1 projection from DINOv2 dim (768) to desired context dim (default 256).
         self.proj_out_channels = int(proj_out_channels)
-        # self.proj_out_channels = 1 # debug and reduce vram
         self.img_proj = nn.Conv2d(768, self.proj_out_channels, kernel_size=1, bias=True)
 
-        # self.bev_backbone = BEVResNetFPN(cin=self.proj_out_channels + 2, depth=10, base=64, fpn_dim=bev_head_channels + 2, out_dim=bev_head_channels + 2)
-        # self.bev_encoder = ResNetBEV(cin=256, base=128, depth=10, norm='ln') # keep it same as v1 which can be reused
-        # self.bev_fpn = FPNBEV(in_channels_list=[128, 256, 512, 1024], fpn_dim=bev_head_channels)
         self.bevfpn_fuse = nn.Sequential(
             nn.Conv2d(bev_head_channels, bev_head_channels, 3, padding=1, bias=False),
-            # nn.BatchNorm2d(bev_head_channels),
             LN2d(bev_head_channels),
             nn.ReLU(inplace=True),
         )
@@ -322,67 +211,6 @@ class AffordanceHead(BaseModule):
         if variant is not None:
             self.variant = variant.lower()
 
-        if self.variant == 'filmbev':
-            # Method ablation 0: copied Method C. FiLM in FPN
-            self.use_bev_feats = True
-            self.obs_proj = nn.Conv2d(self.proj_out_channels + 3, # for method C.2
-                self.proj_out_channels,
-                kernel_size=1,
-                bias=True)
-            self.bev_encoder = ResNetBEV(cin=256, base=128, depth=10, norm='ln') # keep it same as v1 which can be reused
-            self.bev_fpn = FPNBEV(in_channels_list=[128, 256, 512, 1024], fpn_dim=bev_head_channels)
-            self.query_to_prior16 = nn.Sequential(
-                nn.Linear(2048, 32 * 16 * 16),
-                nn.GELU(),
-            )
-            self.prior_up_32 = self.up2_block(32)  # 16->32
-            self.prior_up_64 = self.up2_block(32)  # 32->64
-            self.prior_up_128 = self.up2_block(32)  # 64->128
-            # For each level, turn prior feature into gamma/beta maps matching that level's channel count.
-            # (B, prior_ch, H, W) -> (B, 2*C_level, H, W) -> split into gamma/beta.
-            self.film2 = nn.Conv2d(32, 2 * 128, kernel_size=1, bias=True)   # for c2
-            self.film3 = nn.Conv2d(32, 2 * 256, kernel_size=1, bias=True)   # for c3
-            self.film4 = nn.Conv2d(32, 2 * 512, kernel_size=1, bias=True)   # for c4
-            self.film5 = nn.Conv2d(32, 2 * 1024, kernel_size=1, bias=True)  # for c5
-            # Norms before FiLM (diffusion standard: norm then scale/shift)
-            self.norm2 = LN2d(128)
-            self.norm3 = LN2d(256)
-            self.norm4 = LN2d(512)
-            self.norm5 = LN2d(1024)
-
-            # for Method C.3
-            self.point_encoder = MiniSECONDEncoderDense(in_channels=3,)
-            self.obs_proj_bevfusion = nn.Conv2d(self.proj_out_channels * 2 + 3, # for method C.3, must cat point feature then lss feature, cannot reverse
-                self.proj_out_channels * 2,
-                kernel_size=1,
-                bias=True)
-            self.bev_encoder = ResNetBEV(cin=512, base=256, depth=10, norm='ln') # keep it same as v1 which can be reused
-            self.bev_fpn = FPNBEV(in_channels_list=[256, 512, 1024, 2048], fpn_dim=bev_head_channels)
-            self.query_to_prior16 = nn.Sequential(
-                nn.Linear(2048, 32 * 16 * 16),
-                nn.GELU(),
-            )
-            self.prior_up_32 = self.up2_block(32)  # 16->32
-            self.prior_up_64 = self.up2_block(32)  # 32->64
-            self.prior_up_128 = self.up2_block(32)  # 64->128
-            # For each level, turn prior feature into gamma/beta maps matching that level's channel count.
-            # (B, prior_ch, H, W) -> (B, 2*C_level, H, W) -> split into gamma/beta.
-            self.film2 = nn.Conv2d(32, 2 * 256, kernel_size=1, bias=True)   # for c2
-            self.film3 = nn.Conv2d(32, 2 * 512, kernel_size=1, bias=True)   # for c3
-            self.film4 = nn.Conv2d(32, 2 * 1024, kernel_size=1, bias=True)   # for c4
-            self.film5 = nn.Conv2d(32, 2 * 2048, kernel_size=1, bias=True)  # for c5
-            # Norms before FiLM (diffusion standard: norm then scale/shift)
-            self.norm2 = LN2d(256)
-            self.norm3 = LN2d(512)
-            self.norm4 = LN2d(1024)
-            self.norm5 = LN2d(2048)
-
-            self.pc_gate = nn.Sequential(
-                nn.Conv2d(3, 3, kernel_size=3, padding=1, bias=True),
-                nn.GELU(),
-                nn.Conv2d(3, 1, kernel_size=1, bias=True),
-            )
-
 
         if self.variant == "plainbev":
             # Method ablation 1: bev output but no fusion
@@ -397,7 +225,7 @@ class AffordanceHead(BaseModule):
             self.prior_up_64 = self.up2_block(32)  # 32->64
             self.prior_up_128 = self.up2_block(32)  # 64->128
 
-            self.bev_encoder = ResNetBEV(cin=32, base=256, depth=10, norm='ln') # keep it same as v1 which can be reused
+            self.bev_encoder = ResNetBEV(cin=32, base=256, depth=10, norm='ln')
             self.bev_fpn = FPNBEV(in_channels_list=[256, 512, 1024, 2048], fpn_dim=bev_head_channels)
 
         # Method ablation 2: cat before resnet
@@ -408,7 +236,7 @@ class AffordanceHead(BaseModule):
                 self.proj_out_channels * 2,
                 kernel_size=1,
                 bias=True)
-            self.bev_encoder = ResNetBEV(cin=512+32, base=256, depth=10, norm='ln') # keep it same as v1 which can be reused
+            self.bev_encoder = ResNetBEV(cin=512+32, base=256, depth=10, norm='ln')
             self.bev_fpn = FPNBEV(in_channels_list=[256, 512, 1024, 2048], fpn_dim=bev_head_channels)
             self.query_to_prior16 = nn.Sequential(
                 nn.Linear(2048, 32 * 16 * 16),
@@ -437,7 +265,7 @@ class AffordanceHead(BaseModule):
                 nn.GELU(),
                 nn.Conv2d(3, 1, kernel_size=1, bias=True),
             )
-            self.bev_encoder = ResNetBEV(cin=512, base=256, depth=10, norm='ln') # keep it same as v1 which can be reused
+            self.bev_encoder = ResNetBEV(cin=512, base=256, depth=10, norm='ln')
             self.bev_fpn = FPNBEV(in_channels_list=[256, 512, 1024, 2048], fpn_dim=bev_head_channels)
             self.attn_dim = 512
             self.img_dim = proj_out_channels
@@ -468,50 +296,6 @@ class AffordanceHead(BaseModule):
                 nn.Linear(self.query_dim//2, 2),  # predict 1 waypoint (x,y)
             )
 
-        if self.variant == "catattnbev":
-            # Method ablation 4: cat before attn
-            self.use_bev_feats = True
-            self.point_encoder = MiniSECONDEncoderDense(in_channels=3,)
-            self.pc_gate = nn.Sequential(
-                nn.Conv2d(3, 3, kernel_size=3, padding=1, bias=True),
-                nn.GELU(),
-                nn.Conv2d(3, 1, kernel_size=1, bias=True),
-            )
-            self.obs_proj_bevfusion = nn.Conv2d(self.proj_out_channels * 2 + 3, # for method C.3, must cat point feature then lss feature, cannot reverse
-                self.proj_out_channels * 2,
-                kernel_size=1,
-                bias=True)
-            self.query_to_prior16 = nn.Sequential(
-                nn.Linear(2048, 32 * 16 * 16),
-                nn.GELU(),
-            )
-            self.prior_up_32 = self.up2_block(32)  # 16->32
-            self.prior_up_64 = self.up2_block(32)  # 32->64
-            self.attn_dim = proj_out_channels * 2 + 32
-            self.num_cross_layers = 3
-            pos = self.build_ego_sincos_pos(Dx=64, Dy=64, dim=self.attn_dim, ego=31.5, sx=0.2, sy=0.2)
-            self.register_buffer("positional_encoding", pos, persistent=False)
-            self.cross_ln_qkv  = nn.ModuleList([nn.LayerNorm(self.attn_dim) for _ in range(self.num_cross_layers)])
-            self.cross_mha = nn.ModuleList([
-                nn.MultiheadAttention(embed_dim=self.attn_dim, num_heads=8, batch_first=True)
-                for _ in range(self.num_cross_layers)
-            ])
-            self.cross_ln_ffn = nn.ModuleList([nn.LayerNorm(self.attn_dim) for _ in range(self.num_cross_layers)])
-            self.cross_ffn = nn.ModuleList([
-                nn.Sequential(
-                    nn.Linear(self.attn_dim, self.attn_dim * 4),  # 256 -> 1024
-                    nn.GELU(),
-                    nn.Linear(self.attn_dim * 4, self.attn_dim),  # 1024 -> 256
-                )
-                for _ in range(self.num_cross_layers)
-            ])
-            self.bev_encoder = ResNetBEV(cin=512+32, base=256, depth=10, norm='ln') # keep it same as v1 which can be reused
-            self.bev_fpn = FPNBEV(in_channels_list=[256, 512, 1024, 2048], fpn_dim=bev_head_channels)
-            # self.affordance_head_2 = nn.Sequential(
-            #     nn.Conv2d(self.attn_dim, self.attn_dim//2, kernel_size=3, padding=1),
-            #     nn.ReLU(inplace=True),
-            #     nn.Conv2d(self.attn_dim//2, 1, kernel_size=1),
-            # )
 
         # # Method ablation 5: cat before resnet and diffusion
         # self.use_bev_feats = True
@@ -565,7 +349,7 @@ class AffordanceHead(BaseModule):
                 self.proj_out_channels * 2,
                 kernel_size=1,
                 bias=True)
-            self.bev_encoder = ResNetBEV(cin=256+32, base=256, depth=10, norm='ln') # keep it same as v1 which can be reused
+            self.bev_encoder = ResNetBEV(cin=256+32, base=256, depth=10, norm='ln')
             self.bev_fpn = FPNBEV(in_channels_list=[256, 512, 1024, 2048], fpn_dim=bev_head_channels)
             self.query_to_prior16 = nn.Sequential(
                 nn.Linear(2048, 32 * 16 * 16),
@@ -583,7 +367,7 @@ class AffordanceHead(BaseModule):
                 self.proj_out_channels * 2,
                 kernel_size=1,
                 bias=True)
-            self.bev_encoder = ResNetBEV(cin=256+32, base=256, depth=10, norm='ln') # keep it same as v1 which can be reused
+            self.bev_encoder = ResNetBEV(cin=256+32, base=256, depth=10, norm='ln')
             self.bev_fpn = FPNBEV(in_channels_list=[256, 512, 1024, 2048], fpn_dim=bev_head_channels)
             self.query_to_prior16 = nn.Sequential(
                 nn.Linear(2048, 32 * 16 * 16),
@@ -601,7 +385,7 @@ class AffordanceHead(BaseModule):
                 self.proj_out_channels * 2,
                 kernel_size=1,
                 bias=True)
-            self.bev_encoder = ResNetBEV(cin=512+32, base=256, depth=10, norm='ln') # keep it same as v1 which can be reused
+            self.bev_encoder = ResNetBEV(cin=512+32, base=256, depth=10, norm='ln')
             self.bev_fpn = FPNBEV(in_channels_list=[256, 512, 1024, 2048], fpn_dim=bev_head_channels)
             self.query_to_prior16 = nn.Sequential(
                 nn.Linear(2048, 32 * 16 * 16),
@@ -761,44 +545,6 @@ class AffordanceHead(BaseModule):
         #     nn.Conv2d(bev_head_channels//2, 6, kernel_size=1),
         # )
 
-        if self.variant == "catvisbev":
-            # Method ablation 14: cat before resnet
-            self.use_bev_feats = True
-            self.point_encoder = MiniSECONDEncoderDense(in_channels=3,)
-            self.obs_proj_bevfusion = nn.Conv2d(self.proj_out_channels * 2 + 3, # for method C.3, must cat point feature then lss feature, cannot reverse
-                self.proj_out_channels * 2,
-                kernel_size=1,
-                bias=True)
-            self.bev_encoder = ResNetBEV(cin=512+32+32, base=256, depth=10, norm='ln') # keep it same as v1 which can be reused
-            self.bev_fpn = FPNBEV(in_channels_list=[256, 512, 1024, 2048], fpn_dim=bev_head_channels)
-            self.query_to_prior16 = nn.Sequential(
-                nn.Linear(2048, 32 * 16 * 16),
-                nn.GELU(),
-            )
-            self.prior_up_32 = self.up2_block(32)  # 16->32
-            self.prior_up_64 = self.up2_block(32)  # 32->64
-            self.prior_up_128 = self.up2_block(32)  # 64->128
-
-            self.pc_gate = nn.Sequential(
-                nn.Conv2d(3, 3, kernel_size=3, padding=1, bias=True),
-                nn.GELU(),
-                nn.Conv2d(3, 1, kernel_size=1, bias=True),
-            )
-
-            self.context_pixshuffle = nn.Sequential(
-                nn.Conv2d(2048, 32 * 4 * 4, kernel_size=1, bias=True),  # 2048 -> 512
-                nn.PixelShuffle(upscale_factor=4),                      # (512,32,32) -> (32,128,128)
-            )
-
-        
-        ################### end of ablation options ###################
-
-        # self.pc_gate = nn.Sequential(
-        #     nn.Conv2d(3, 16, kernel_size=3, padding=1, bias=True),
-        #     nn.GELU(),
-        #     nn.Conv2d(16, 256, kernel_size=1, bias=True),
-        # )
-
 
         # # Method D: try direct overfit for debug, not good, but query only is already happening in the A which the network relies on query only
         # self.query_to_prior16 = nn.Sequential(
@@ -925,12 +671,6 @@ class AffordanceHead(BaseModule):
         self.debug_cnt = 0
         self.latest_lss_for_debug = None
 
-    def geom_forward(self, x):  # (B,3,128,128)
-        m = self.geom
-        e1 = m["e1"](x)
-        z = m["mid"](m["d1"](e1))
-        z = m["u1"](z)
-        return m["out"](z)  # (B,1,128,128)
         
     def init_weights(self):
         # FiLM: start as identity (gamma=beta=0)
@@ -1017,7 +757,6 @@ class AffordanceHead(BaseModule):
             nn.init.zeros_(last.weight)
             if last.bias is not None:
                 nn.init.zeros_(last.bias)
-
 
     def py_sigmoid_focal_loss(self,
                               pred,
@@ -1127,604 +866,12 @@ class AffordanceHead(BaseModule):
         y = y_min + (gy.to(logits.dtype) + 0.5) * y_step
         return torch.stack([x, y], dim=1)
     
-    def debug_vis(self, data, afford_logits, pred_xy, exit=False,
-                out_dir="./debug_outputs"):
-        import os
-        import numpy as np
-        import matplotlib.pyplot as plt
-        import torch
 
-        os.makedirs(out_dir, exist_ok=True)
 
-        # --- masks ---
-        A = (data["traversable_mask"][0].detach().cpu().numpy() > 0.5)
-        B = (data["visible_mask"][0].detach().cpu().numpy() > 0.5)
-        C = (data["affordance_mask"][0].detach().cpu().numpy() > 0.5)
 
-        # --- pred binary map ---
-        prob = torch.sigmoid(afford_logits[0].detach())
-        pred_bin = (prob > 0.5).float().cpu().numpy()
 
-        # --- your base grey system (uint8) ---
-        base = np.zeros_like(A, dtype=np.uint8)
-        base[B & A] = 255
-        base[B & (~A)] = 0
-        base[(~B) & A] = 180
-        base[(~B) & (~A)] = 90
-        bev_rgb = np.repeat(base[..., None], 3, axis=2)
 
-        green_known_free = np.array([0, 255, 0], dtype=np.uint8)
-        green_unknown_free = np.array([80, 160, 80], dtype=np.uint8)
-        green_known_occ = np.array([0, 48, 0], dtype=np.uint8)
-        green_unknown_occ = np.array([40, 80, 40], dtype=np.uint8)
-
-        bev_rgb[C & B & A] = green_known_free
-        bev_rgb[C & B & (~A)] = green_known_occ
-        bev_rgb[C & (~B) & A] = green_unknown_free
-        bev_rgb[C & (~B) & (~A)] = green_unknown_occ
-
-        # --- pred point meters -> grid coords (edge=-6.4, step=0.1, center offset=0.05) ---
-        x = float(pred_xy[0].detach().cpu().item())
-        y = float(pred_xy[1].detach().cpu().item())
-        gx = (x - (-6.4 + 0.05)) / 0.1
-        gy = (y - (-6.4 + 0.05)) / 0.1
-
-        # --- top 4 images ---
-        imgs = data["raw_img"][0].detach().cpu().numpy()        # (4,H,W,3) uint8 BGR
-        imgs = imgs.transpose(0, 3, 1, 2)                       # (4,3,H,W)
-        imgs = imgs[::-1]
-        imgs = np.array([imgs[2], imgs[3], imgs[0], imgs[1]])   # front left back right
-        imgs = imgs.transpose(0, 2, 3, 1)[:, :, :, ::-1]         # RGB
-
-        # --- LSS BEV feature visualization (nonzero mask) ---
-        lss = getattr(self, "latest_lss_for_debug", None)
-        lss_img = None
-        ab_overlay = None  # new: A/B overlay for pred panel
-        if lss is not None:
-            bf = lss[0].detach().cpu().numpy()                  # (C_or_Cplus2,Dx,Dy)
-            bf_feat = bf[:-2]                           # drop (ground_free, cam_free)
-
-            # existing nonzero viz (same)
-            nonzero = (np.abs(bf_feat).sum(axis=0) > 0).astype(np.float32)  # (Dx,Dy) 0/1
-            lss_img = nonzero
-
-            # new: if last two channels are (ground_free, cam_free), make overlay
-            if bf.shape[0] >= (getattr(self, "proj_out_channels", 0) + 2):
-                A_free = (bf[-2] > 0.5)  # ground free, (Dx,Dy)
-                B_free = (bf[-1] > 0.5)  # cam free, (Dx,Dy)
-
-                # Colors:
-                # A & B -> light grey
-                # ~A & B -> dark grey
-                # ~A & ~B -> black
-                # A & ~B -> yellow
-                ab = np.zeros((A_free.shape[0], A_free.shape[1], 3), dtype=np.uint8)
-                light_grey = np.array([200, 200, 200], dtype=np.uint8)
-                dark_grey  = np.array([80, 80, 80], dtype=np.uint8)
-                black      = np.array([0, 0, 0], dtype=np.uint8)
-                yellow     = np.array([255, 255, 0], dtype=np.uint8)
-
-                ab[(A_free) & (B_free)]  = light_grey
-                ab[(~A_free) & (B_free)] = dark_grey
-                ab[(~A_free) & (~B_free)] = black
-                ab[(A_free) & (~B_free)] = yellow
-
-                ab_overlay = ab
-
-        token = data.get("token", "na")
-        token = token[0] if isinstance(token, (list, tuple)) else token
-        save_path = os.path.join(out_dir, f"aff_debug_{token}.jpg")
-
-        # --- layout: 4 imgs on top, 3 panels bottom ---
-        fig = plt.figure(figsize=(12, 7))
-        fig.suptitle(data["instruction"][0], fontsize=9, y=0.98)
-        gs = fig.add_gridspec(2, 6, height_ratios=[1.0, 3.0], wspace=0.02, hspace=0.06)
-
-        for k in range(4):
-            ax = fig.add_subplot(gs[0, k:k+1])
-            ax.imshow(imgs[k], aspect="auto")
-            ax.set_aspect("auto")
-            ax.axis("off")
-
-        # bottom-left (cols 0-1): pred (+ optional A/B overlay)
-        ax1 = fig.add_subplot(gs[1, 0:2])
-        ax1.set_title(f"Pred (>0.5)  @ {x:.2f}, {y:.2f}", fontsize=9)
-
-        if ab_overlay is not None:
-            ax1.imshow(ab_overlay)  # RGB underlay
-            ax1.imshow(pred_bin, cmap="gray", vmin=0, vmax=1, alpha=0.5)  # overlay 0.5 alpha
-        else:
-            ax1.imshow(pred_bin, cmap="gray", vmin=0, vmax=1)
-
-        ax1.scatter(gy, gx, c="red", s=50, marker="x")
-
-        # bottom-middle (cols 2-3): LSS
-        ax2 = fig.add_subplot(gs[1, 2:4])
-        ax2.set_title("LSS BEV (nonzero feats)", fontsize=9)
-        if lss_img is None:
-            ax2.text(0.5, 0.5, "latest_lss_for_debug is None", ha="center", va="center")
-            ax2.set_axis_off()
-        else:
-            ax2.imshow(lss_img, cmap="gray", vmin=0, vmax=1)
-            ax2.scatter(gy, gx, c="red", s=50, marker="x")
-
-        # bottom-right (cols 4-5): colored GT overlay
-        ax3 = fig.add_subplot(gs[1, 4:6])
-        ax3.set_title("BEV (grey base + GT afford green)", fontsize=9)
-        ax3.imshow(bev_rgb)
-        ax3.scatter(gy, gx, c="red", s=50, marker="x")
-
-        plt.savefig(save_path, dpi=150)
-        plt.close(fig)
-        print(f"[Debug] Saved affordance visualization to {save_path}")
-
-        if exit:
-            raise SystemExit(0)
-
-    def xy_to_bev_float(self, xy):  # xy: (B,2) metric
-        x_min, x_max, x_step = self.grid_config["x"]
-        y_min, y_max, y_step = self.grid_config["y"]
-        gx = (xy[:, 0] - x_min) / x_step  # float grid coord
-        gy = (xy[:, 1] - y_min) / y_step
-        return torch.stack([gx, gy], dim=-1)  # (B,2), float
-
-    def prepare_bev_feats(
-        self,
-        depth,            # (B, N, H, W) depth in meters
-        img_feats,        # (B, N, fH, fW, C)
-        sensor2egos,      # (B, N, 4, 4)
-        intrinsics,       # (B, N, 3, 3)
-    ):
-        """
-        Kept very close to your draft. Only differences:
-        - img_feats is assumed already at fH=fW=H/ps
-        - enforce output BEV layout: (B, C, Dx, Dy) (never Dy then Dx downstream)
-        """
-        B, N, H, W = depth.shape
-        # ps = self.downsample
-        # fH, fW = H // ps, W // ps
-
-        # assert img_feats.shape[2] == fH and img_feats.shape[3] == fW, \
-        #     f"img_feats shape {img_feats.shape} not compatible with depth shape {depth.shape} and downsample {ps}"
-
-        # # patch-mean depth (B, N, fH, fW)
-        # depth_tiles = F.unfold(
-        #     depth.flatten(0, 1).unsqueeze(1),
-        #     kernel_size=ps,
-        #     stride=ps
-        # )
-        # depth_tiles = depth_tiles.view(B * N, ps * ps, fH, fW)
-        # depth_coarse = depth_tiles.mean(dim=1).view(B, N, fH, fW)
-
-        ps = 1
-        fH, fW = H, W
-        assert img_feats.shape[2] == fH and img_feats.shape[3] == fW, \
-            f"img_feats shape {img_feats.shape} not compatible with depth shape {depth.shape} and per-pixel LSS"
-        depth_coarse = depth  # per-pixel depth
-
-        # one-hot depth bins
-        dmin, dmax, dstep = self.grid_config["depth"]
-        num_bins = int(round((dmax - dmin) / dstep))
-        depth_clamped = depth_coarse.clamp(min=dmin, max=dmax - 1e-4)
-        bin_idx = torch.div(depth_clamped - dmin, dstep, rounding_mode="floor").long()
-        bin_idx = bin_idx.clamp(0, num_bins - 1)
-        depth_probs = F.one_hot(bin_idx, num_classes=num_bins)
-        depth_probs = depth_probs.permute(0, 1, 4, 2, 3).float().contiguous()  # (B, N, D, fH, fW)
-
-        depth_probs_bn = depth_probs.view(B * N, num_bins, fH, fW)
-        C = img_feats.shape[4]
-        img_feats_bn = img_feats.permute(0, 1, 4, 2, 3).contiguous().view(B * N, C, fH, fW)
-
-        bev = lss_bev_pool(
-            depth_probs_bn,
-            img_feats_bn,
-            sensor2egos,
-            intrinsics,
-            grid_config=self.grid_config,
-            input_size=self.input_size,
-            downsample=ps,
-            collapse_z=self.collapse_z,
-            pooling='avg',
-        )  # (B, C*Dz, Dy, Dx) when collapse_z=True and Dz==1 -> (B, C, Dy, Dx)
-
-        # Enforce downstream convention: always (Dx, Dy) spatial ordering.
-        # lss_bev_pool returns (B, C, Dy, Dx) -> convert to (B, C, Dx, Dy)
-        bev = bev.permute(0, 1, 3, 2).contiguous()
-        return bev  # (B, C, Dx, Dy)
-
-    def prepare_bev_feats_deterministic(
-        self,
-        depth,            # (B, N, H, W) meters
-        img_feats,        # (B, N, Hf, Wf, C)
-        sensor2egos,      # (B, N, 4, 4)
-        intrinsics,       # (B, N, 3, 3)
-    ):
-        B, N, Hd, Wd = depth.shape
-        Hf, Wf = img_feats.shape[2], img_feats.shape[3]
-        device = depth.device
-        feat_dtype = img_feats.dtype
-
-        if (Hd != Hf) or (Wd != Wf):
-            raise NotImplementedError(
-                f"Depth/img_feats resolution mismatch: depth {Hd}x{Wd}, feats {Hf}x{Wf}."
-            )
-
-        # Grid config
-        x_min, x_max, x_step = self.grid_config["x"]
-        y_min, y_max, y_step = self.grid_config["y"]
-        z_min, z_max, z_step = self.grid_config["z"]
-        Dx, Dy, Dz = int(self.Dx), int(self.Dy), int(self.Dz)
-
-        if Dz <= 0 or Dx <= 0 or Dy <= 0:
-            ratio_z = (float(z_max) - float(z_min)) / float(z_step)
-            raise RuntimeError(
-                f"Invalid grid sizes Dx/Dy/Dz=({Dx},{Dy},{Dz}); z_cfg={self.grid_config['z']}, ratio_z={ratio_z}"
-            )
-
-        # Geometry in float32
-        with autocast(enabled=False):
-            u = torch.linspace(0, Wf - 1, Wf, device=device, dtype=torch.float32)
-            v = torch.linspace(0, Hf - 1, Hf, device=device, dtype=torch.float32)
-            v_grid, u_grid = torch.meshgrid(v, u, indexing="ij")  # (Hf, Wf)
-            u_grid = u_grid[None, None]
-            v_grid = v_grid[None, None]
-
-            fx = intrinsics[:, :, 0, 0].float()[..., None, None]
-            fy = intrinsics[:, :, 1, 1].float()[..., None, None]
-            cx = intrinsics[:, :, 0, 2].float()[..., None, None]
-            cy = intrinsics[:, :, 1, 2].float()[..., None, None]
-
-            z = depth.float()
-            x = (u_grid - cx) / fx * z
-            y = (v_grid - cy) / fy * z
-
-            R = sensor2egos[:, :, :3, :3].float()
-            t = sensor2egos[:, :, :3, 3].float()[..., None, None]
-
-            X = R[:, :, 0, 0][..., None, None] * x + R[:, :, 0, 1][..., None, None] * y + R[:, :, 0, 2][..., None, None] * z + t[:, :, 0]
-            Y = R[:, :, 1, 0][..., None, None] * x + R[:, :, 1, 1][..., None, None] * y + R[:, :, 1, 2][..., None, None] * z + t[:, :, 1]
-            Z = R[:, :, 2, 0][..., None, None] * x + R[:, :, 2, 1][..., None, None] * y + R[:, :, 2, 2][..., None, None] * z + t[:, :, 2]
-
-            ix = torch.floor((X - float(x_min)) / float(x_step)).to(torch.int64)
-            iy = torch.floor((Y - float(y_min)) / float(y_step)).to(torch.int64)
-            iz = torch.floor((Z - float(z_min)) / float(z_step)).to(torch.int64)
-
-            valid = (
-                (ix >= 0) & (ix < Dx) &
-                (iy >= 0) & (iy < Dy) &
-                (iz >= 0) & (iz < Dz) &
-                torch.isfinite(z) &
-                torch.isfinite(X) & torch.isfinite(Y) & torch.isfinite(Z)
-            )
-
-        # Flatten
-        feat_flat = img_feats.reshape(-1, img_feats.shape[-1])  # (B*N*Hf*Wf, C)
-        ix = ix.reshape(-1)
-        iy = iy.reshape(-1)
-        iz = iz.reshape(-1)
-        valid = valid.reshape(-1)
-
-        batch_idx = torch.arange(B, device=device).view(B, 1, 1, 1).expand(B, N, Hf, Wf).reshape(-1)
-        lin = batch_idx * (Dz * Dy * Dx) + iz * (Dy * Dx) + iy * Dx + ix
-
-        lin = lin[valid]
-        feat = feat_flat[valid]
-
-        # Scatter accumulate in fp32 (stable), then cast back
-        C = feat.shape[1]
-        bev_sum = torch.zeros((B * Dz * Dy * Dx, C), device=device, dtype=torch.float32)
-        cnt = torch.zeros((B * Dz * Dy * Dx, 1), device=device, dtype=torch.float32)
-
-        bev_sum.index_add_(0, lin, feat.float())
-        cnt.index_add_(0, lin, torch.ones((feat.shape[0], 1), device=device, dtype=torch.float32))
-
-        # Reshape to (B, C, Dz, Dy, Dx)
-        bev_sum = bev_sum.view(B, Dz, Dy, Dx, C).permute(0, 4, 1, 2, 3).contiguous()
-        cnt = cnt.view(B, Dz, Dy, Dx, 1).permute(0, 4, 1, 2, 3).contiguous().clamp_min(1.0)
-
-        bev = (bev_sum / cnt).to(feat_dtype)  # (B, C, Dz, Dy, Dx)
-
-        # Collapse Z
-        if self.collapse_z:
-            if Dz == 1:
-                bev = bev.squeeze(2)  # (B, C, Dy, Dx)
-            else:
-                bev = torch.cat(bev.unbind(dim=2), dim=1)  # (B, C*Dz, Dy, Dx)
-
-            # RETURN MUST BE (B, C, Dx, Dy)
-            bev = bev.permute(0, 1, 3, 2).contiguous()  # (B, C*, Dx, Dy)
-            return bev
-
-        # If not collapse_z: RETURN (B, C, Dz, Dx, Dy)
-        bev = bev.permute(0, 1, 2, 4, 3).contiguous()
-        return bev
-
-    def prepare_bev_feats_deterministic_with_obs(
-        self,
-        depth,            # (B, N, H, W) meters
-        img_feats,        # (B, N, H, W, C)  (must match depth resolution)
-        sensor2egos,      # (B, N, 4, 4)
-        intrinsics,       # (B, N, 3, 3)
-        ground_z_range=(-1.6, -1.4),
-        cam_z_range=(-0.1, 0.1),
-        blocker_z_range=None,
-    ):
-        """
-        Returns:
-        bev_cat: (B, C+2, Dx, Dy)
-            - first C channels are EXACTLY the same as your previous prepare_bev_feats_deterministic() output
-            - +1 channel: free_ground_obs
-            - +1 channel: free_cam_obs
-        """
-
-        # ---------------------------
-        # helpers: supercover + raycast (CPU numpy, no grad)
-        # ---------------------------
-        def supercover_line(x0, y0, x1, y1):
-            x0 = int(x0); y0 = int(y0); x1 = int(x1); y1 = int(y1)
-            dx = abs(x1 - x0)
-            dy = abs(y1 - y0)
-            sx = 1 if x1 >= x0 else -1
-            sy = 1 if y1 >= y0 else -1
-
-            x, y = x0, y0
-            err = dx - dy
-            yield (x, y)
-
-            while x != x1 or y != y1:
-                e2 = 2 * err
-                step_x = False
-                step_y = False
-                px, py = x, y
-
-                if e2 > -dy:
-                    err -= dy
-                    x += sx
-                    step_x = True
-                if e2 < dx:
-                    err += dx
-                    y += sy
-                    step_y = True
-
-                if step_x and step_y:
-                    yield (px + sx, py)
-                    yield (px, py + sy)
-
-                yield (x, y)
-
-        def compute_visible_mask_from_occ2d(occ2d_hw, origin_yx):
-            # occ2d_hw: (H,W) bool
-            H, W = occ2d_hw.shape
-            oy, ox = int(origin_yx[0]), int(origin_yx[1])
-            visible = np.zeros((H, W), dtype=bool)
-
-            targets = []
-            for ix in range(W):
-                targets.append((ix, 0))
-                targets.append((ix, H - 1))
-            for iy in range(1, H - 1):
-                targets.append((0, iy))
-                targets.append((W - 1, iy))
-
-            def cast_to(tx, ty):
-                for (x, y) in supercover_line(ox, oy, tx, ty):
-                    if not (0 <= x < W and 0 <= y < H):
-                        break
-                    visible[y, x] = True
-                    if occ2d_hw[y, x]:
-                        break
-
-            for (tx, ty) in targets:
-                dx = tx - ox
-                dy = ty - oy
-                cast_to(tx, ty)
-
-                # diagonal robustness (same as your code)
-                if dx != 0 and dy != 0 and abs(dx) == abs(dy):
-                    candidates = []
-                    if tx == 0 or tx == W - 1:
-                        if 0 <= ty - 1 < H: candidates.append((tx, ty - 1))
-                        if 0 <= ty + 1 < H: candidates.append((tx, ty + 1))
-                    if ty == 0 or ty == H - 1:
-                        if 0 <= tx - 1 < W: candidates.append((tx - 1, ty))
-                        if 0 <= tx + 1 < W: candidates.append((tx + 1, ty))
-                    for (nx, ny) in candidates[:2]:
-                        cast_to(nx, ny)
-
-            return visible
-
-        # ---------------------------
-        # sanity / shapes
-        # ---------------------------
-        B, N, Hd, Wd = depth.shape
-        Hf, Wf = img_feats.shape[2], img_feats.shape[3]
-        device = depth.device
-        feat_dtype = img_feats.dtype
-
-        if (Hd != Hf) or (Wd != Wf):
-            raise NotImplementedError(
-                f"Depth/img_feats resolution mismatch: depth {Hd}x{Wd}, feats {Hf}x{Wf}."
-            )
-
-        x_min, x_max, x_step = self.grid_config["x"]
-        y_min, y_max, y_step = self.grid_config["y"]
-        z_min, z_max, z_step = self.grid_config["z"]
-        Dx, Dy, Dz = int(self.Dx), int(self.Dy), int(self.Dz)
-        assert Dx > 0 and Dy > 0 and Dz > 0
-
-        # ---------------------------
-        # same geometry as your deterministic BEV
-        # ---------------------------
-        with autocast(enabled=False):
-            u = torch.linspace(0, Wf - 1, Wf, device=device, dtype=torch.float32)
-            v = torch.linspace(0, Hf - 1, Hf, device=device, dtype=torch.float32)
-            v_grid, u_grid = torch.meshgrid(v, u, indexing="ij")  # (H, W)
-            u_grid = u_grid[None, None]
-            v_grid = v_grid[None, None]
-
-            fx = intrinsics[:, :, 0, 0].float()[..., None, None]
-            fy = intrinsics[:, :, 1, 1].float()[..., None, None]
-            cx = intrinsics[:, :, 0, 2].float()[..., None, None]
-            cy = intrinsics[:, :, 1, 2].float()[..., None, None]
-
-            z = depth.float()
-            x = (u_grid - cx) / fx * z
-            y = (v_grid - cy) / fy * z
-
-            R = sensor2egos[:, :, :3, :3].float()
-            t = sensor2egos[:, :, :3, 3].float()[..., None, None]
-
-            X = R[:, :, 0, 0][..., None, None] * x + R[:, :, 0, 1][..., None, None] * y + R[:, :, 0, 2][..., None, None] * z + t[:, :, 0]
-            Y = R[:, :, 1, 0][..., None, None] * x + R[:, :, 1, 1][..., None, None] * y + R[:, :, 1, 2][..., None, None] * z + t[:, :, 1]
-            Z = R[:, :, 2, 0][..., None, None] * x + R[:, :, 2, 1][..., None, None] * y + R[:, :, 2, 2][..., None, None] * z + t[:, :, 2]
-
-            ix = torch.floor((X - float(x_min)) / float(x_step)).to(torch.int64)
-            iy = torch.floor((Y - float(y_min)) / float(y_step)).to(torch.int64)
-            iz = torch.floor((Z - float(z_min)) / float(z_step)).to(torch.int64)
-
-            valid_main = (
-                (ix >= 0) & (ix < Dx) &
-                (iy >= 0) & (iy < Dy) &
-                (iz >= 0) & (iz < Dz) &
-                torch.isfinite(z) &
-                torch.isfinite(X) & torch.isfinite(Y) & torch.isfinite(Z)
-            )
-
-            # band filters (metric Z), still require in-bounds ix/iy and finite
-            valid_xy = (
-                (ix >= 0) & (ix < Dx) &
-                (iy >= 0) & (iy < Dy) &
-                torch.isfinite(z) &
-                torch.isfinite(X) & torch.isfinite(Y) & torch.isfinite(Z)
-            )
-            zg0, zg1 = float(ground_z_range[0]), float(ground_z_range[1])
-            zc0, zc1 = float(cam_z_range[0]), float(cam_z_range[1])
-            valid_ground = valid_xy & (Z >= zg0) & (Z < zg1)
-            valid_cam    = valid_xy & (Z >= zc0) & (Z < zc1)
-
-            if blocker_z_range is not None:
-                zb0, zb1 = float(blocker_z_range[0]), float(blocker_z_range[1])
-                valid_block_any = valid_xy & (Z >= zb0) & (Z < zb1)
-
-
-        # ---------------------------
-        # flatten indices once
-        # ---------------------------
-        feat_flat = img_feats.reshape(-1, img_feats.shape[-1])  # (B*N*H*W, C)
-        ix_f = ix.reshape(-1)
-        iy_f = iy.reshape(-1)
-        iz_f = iz.reshape(-1)
-
-        valid_main_f   = valid_main.reshape(-1)
-        valid_ground_f = valid_ground.reshape(-1)
-        valid_cam_f    = valid_cam.reshape(-1)
-        if blocker_z_range is not None:
-            valid_block_any_f = valid_block_any.reshape(-1)
-
-        batch_idx = torch.arange(B, device=device).view(B, 1, 1, 1).expand(B, N, Hf, Wf).reshape(-1)
-
-        # ---------------------------
-        # (1) MAIN BEV FEATURES: identical to your previous function
-        # ---------------------------
-        lin_main = batch_idx * (Dz * Dy * Dx) + iz_f * (Dy * Dx) + iy_f * Dx + ix_f
-        lin_main = lin_main[valid_main_f]
-        feat_main = feat_flat[valid_main_f]
-
-        C = feat_main.shape[1]
-        bev_sum = torch.zeros((B * Dz * Dy * Dx, C), device=device, dtype=torch.float32)
-        cnt = torch.zeros((B * Dz * Dy * Dx, 1), device=device, dtype=torch.float32)
-
-        bev_sum.index_add_(0, lin_main, feat_main.float())
-        cnt.index_add_(0, lin_main, torch.ones((feat_main.shape[0], 1), device=device, dtype=torch.float32))
-
-        bev_sum = bev_sum.view(B, Dz, Dy, Dx, C).permute(0, 4, 1, 2, 3).contiguous()  # (B,C,Dz,Dy,Dx)
-        cnt = cnt.view(B, Dz, Dy, Dx, 1).permute(0, 4, 1, 2, 3).contiguous().clamp_min(1.0)
-
-        bev = (bev_sum / cnt).to(feat_dtype)  # (B,C,Dz,Dy,Dx)
-
-        if self.collapse_z:
-            if Dz == 1:
-                bev_main = bev.squeeze(2)  # (B,C,Dy,Dx)
-            else:
-                bev_main = torch.cat(bev.unbind(dim=2), dim=1)  # (B,C*Dz,Dy,Dx)
-            bev_main = bev_main.permute(0, 1, 3, 2).contiguous()  # (B,C*,Dx,Dy)
-        else:
-            bev_main = bev.permute(0, 1, 2, 4, 3).contiguous()  # (B,C,Dz,Dx,Dy) (not used by you)
-
-        # ---------------------------
-        # blocker grids from BEV space (your rule: nonzero => blocker)
-        # ---------------------------
-        # occ_any from main BEV (exactly your previous result)
-        occ_any = (bev_main.detach().abs().sum(dim=1) > 0)   # (B,Dx,Dy) bool
-
-        # ground evidence: scatter hits from Z in ground band into (ix,iy)
-        # (we only need a mask, not features)
-        lin2d = batch_idx * (Dy * Dx) + iy_f * Dx + ix_f
-
-        def scatter2d_hit(valid_f):
-            lin_v = lin2d[valid_f]
-            tmp = torch.zeros((B * Dy * Dx,), device=device, dtype=torch.float32)
-            tmp.index_add_(0, lin_v, torch.ones((lin_v.shape[0],), device=device, dtype=torch.float32))
-            hit = (tmp.view(B, Dy, Dx) > 0)  # (B,Dy,Dx)
-            return hit.permute(0, 2, 1).contiguous()  # (B,Dx,Dy)
-
-        # ground_evidence = scatter2d_hit(valid_ground_f)  # (B,Dx,Dy)
-        occ_cam = scatter2d_hit(valid_cam_f)             # (B,Dx,Dy)  (cam-height blockers)
-
-        ground_hit = scatter2d_hit(valid_ground_f)
-
-        if blocker_z_range is None:
-            ground_evidence = ground_hit
-        else:
-            block_any = scatter2d_hit(valid_block_any_f) # (B,Dx,Dy)
-            ground_evidence = ground_hit & (~block_any)
-
-        # ---------------------------
-        # raycast in BEV space (CPU numpy) using occ_any and occ_cam
-        # ---------------------------
-        # origin at ego (0,0) in grid indices
-        ox = int(round((0.0 - float(x_min)) / float(x_step)))
-        oy = int(round((0.0 - float(y_min)) / float(y_step)))
-        ox = max(0, min(Dx - 1, ox))
-        oy = max(0, min(Dy - 1, oy))
-        origin_yx = (oy, ox)  # numpy expects (y,x) in (H,W)=(Dy,Dx)
-
-        free_any_list = []
-        free_cam_list = []
-
-        occ_any_hw = occ_any.detach().permute(0, 2, 1).cpu().numpy()  # (B,Dy,Dx)
-        occ_cam_hw = occ_cam.detach().permute(0, 2, 1).cpu().numpy()  # (B,Dy,Dx)
-
-        for b in range(B):
-            vis_any = compute_visible_mask_from_occ2d(occ_any_hw[b], origin_yx)  # (Dy,Dx)
-            free_any = (vis_any & (~occ_any_hw[b]))                              # (Dy,Dx)
-
-            vis_cam = compute_visible_mask_from_occ2d(occ_cam_hw[b], origin_yx)  # (Dy,Dx)
-            free_cam = (vis_cam & (~occ_cam_hw[b]))                              # (Dy,Dx)
-
-            free_any_list.append(free_any)
-            free_cam_list.append(free_cam)
-
-        free_any = torch.from_numpy(np.stack(free_any_list, axis=0)).to(device=device)  # (B,Dy,Dx) bool
-        free_cam = torch.from_numpy(np.stack(free_cam_list, axis=0)).to(device=device)  # (B,Dy,Dx) bool
-        free_any = free_any.permute(0, 2, 1).contiguous()  # (B,Dx,Dy)
-        free_cam = free_cam.permute(0, 2, 1).contiguous()  # (B,Dx,Dy)
-
-        # ---------------------------
-        # final channels (no hand-crafted merge beyond what you specified)
-        # ---------------------------
-        free_ground_obs = (ground_evidence | free_any)  # (B,Dx,Dy) bool
-        free_cam_obs = free_cam                          # (B,Dx,Dy) bool
-
-        free_ground_obs = free_ground_obs.to(dtype=bev_main.dtype).unsqueeze(1)  # (B,1,Dx,Dy)
-        free_cam_obs    = free_cam_obs.to(dtype=bev_main.dtype).unsqueeze(1)     # (B,1,Dx,Dy)
-
-        bev_cat = torch.cat([bev_main, free_ground_obs, free_cam_obs], dim=1)    # (B,C+2,Dx,Dy)
-        return bev_cat
-
-    # BUG: prepare_bev_feats_deterministic_with_obs does not have a separate block z range so the ground evidence can include points under a table
     # should have a separate z range for blockers from ground points, if they are any, don't make it ground evidence
-
 
     def prepare_bev_feats_deterministic_with_obs_v2(
         self,
@@ -1746,7 +893,6 @@ class AffordanceHead(BaseModule):
             - +1 channel: maskA_free    (raycast free w.r.t wall-like blockers: tall_hit & ~mid_cast_free)
             - +1 channel: maskB_free    (raycast free w.r.t mid-only blockers: mid_hit & ~tall_hit)
         """
-
 
         # ---------------------------
         # helpers: supercover + raycast (CPU numpy, no grad)
@@ -1900,7 +1046,6 @@ class AffordanceHead(BaseModule):
                 zb0, zb1 = float(blocker_z_range[0]), float(blocker_z_range[1])
                 valid_block_any = valid_xy & (Z >= zb0) & (Z < zb1)
 
-
         # ---------------------------
         # flatten indices once
         # ---------------------------
@@ -1916,7 +1061,6 @@ class AffordanceHead(BaseModule):
         valid_tall_f   = valid_tall.reshape(-1)
         if blocker_z_range is not None:
             valid_block_any_f = valid_block_any.reshape(-1)
-
 
         batch_idx = torch.arange(B, device=device).view(B, 1, 1, 1).expand(B, N, Hf, Wf).reshape(-1)
 
@@ -1984,7 +1128,6 @@ class AffordanceHead(BaseModule):
         cnt2d = tmp_cnt.view(B, Dy, Dx).permute(0, 2, 1).contiguous()  # (B,Dx,Dy)
         cnt2d = torch.log1p(cnt2d).to(dtype=bev_main.dtype)            # (B,Dx,Dy)
 
-
         # ---------------------------
         # raycast in BEV space (CPU numpy) using occ_any and occ_cam
         # ---------------------------
@@ -2037,7 +1180,6 @@ class AffordanceHead(BaseModule):
         maskA_free = maskA_free.permute(0, 2, 1).contiguous()     # (B,Dx,Dy)
         maskB_free = maskB_free.permute(0, 2, 1).contiguous()     # (B,Dx,Dy)
 
-
         # ---------------------------
         # final channels (no hand-crafted merge beyond what you specified)
         # ---------------------------
@@ -2048,7 +1190,6 @@ class AffordanceHead(BaseModule):
         maskA_ch        = maskA_free.to(dtype=bev_main.dtype).unsqueeze(1)        # (B,1,Dx,Dy)
         maskB_ch        = maskB_free.to(dtype=bev_main.dtype).unsqueeze(1)        # (B,1,Dx,Dy)
 
-        # bev_cat = torch.cat([bev_main, free_ground_obs, cnt2d_ch, maskA_ch, maskB_ch], dim=1)  # (B,C+4,Dx,Dy)
         bev_cat = torch.cat([bev_main, free_ground_obs, cnt2d_ch, maskA_ch], dim=1)  # (B,C+3,Dx,Dy)
         return bev_cat
 
@@ -2138,16 +1279,6 @@ class AffordanceHead(BaseModule):
 
         vol_zyx = vol_sum / cnt  # (B,3,Dz,Dy,Dx)
         vol_xyz = vol_zyx.permute(0, 1, 4, 3, 2).contiguous()  # (B,3,Dx,Dy,Dz)
-
-        # # debug
-        # save_path = 'debug_outputs/second_encoder.npz'
-        # np.savez_compressed(
-        #     save_path,
-        #     vol_xyz=vol_xyz.cpu().numpy(),
-        #     depth=depth.cpu().numpy(),
-        # )
-        # exit(0)
-        # # end of debug
 
         bev = self.point_encoder(vol_xyz)  # (B,256,Dx,Dy)
         return bev
@@ -2346,7 +1477,6 @@ class AffordanceHead(BaseModule):
         occ_any = scatter2d_hit(valid_blocker_f)     # (B,Dx,Dy) bool
         occ_cam = scatter2d_hit(valid_cam_f)         # (B,Dx,Dy) bool
 
-        # discussed bug-fix for ground evidence:
         ground_hit = scatter2d_hit(valid_ground_f)   # (B,Dx,Dy) bool
         if old_behavior:
             ground_evidence = ground_hit               # (B,Dx,Dy) bool
@@ -2658,95 +1788,7 @@ class AffordanceHead(BaseModule):
 
         return free_ground_obs, blocker_mask_out, blocker_cnt_out, maskA_out
 
-    def prepare_bev_feats_context(
-        self,
-        depth,          # (B, N, H, W), invalid == 10
-        img_feats,      # (B, N, fH, fW, C)  e.g. (B,4,16,16,2048)
-        sensor2egos,    # (B, N, 4, 4)
-        intrinsics,     # (B, N, 3, 3)
-        ds_ratio=4,     # 128/4 -> 32
-    ):
-        B, N, H, W = depth.shape
-        fH, fW, C = img_feats.shape[2], img_feats.shape[3], img_feats.shape[-1]
-        device = depth.device
-        feat_dtype = img_feats.dtype
 
-        x_min, x_max, x_step0 = self.grid_config["x"]
-        y_min, y_max, y_step0 = self.grid_config["y"]
-        z_min, z_max, _ = self.grid_config["z"]
-
-        x_step = float(x_step0) * float(ds_ratio)
-        y_step = float(y_step0) * float(ds_ratio)
-        Dx = int(round((float(x_max) - float(x_min)) / x_step))
-        Dy = int(round((float(y_max) - float(y_min)) / y_step))
-
-        # ---- depth -> patch depth (mean, excluding invalid==10) ----
-        ph, pw = H // fH, W // fW
-        d = depth.float().reshape(B, N, fH, ph, fW, pw)
-        valid = (d != 10.0)
-        d_sum = (d * valid).sum(dim=(3, 5))
-        d_cnt = valid.sum(dim=(3, 5))
-        d_patch = d_sum / d_cnt.clamp_min(1)                 # (B,N,fH,fW)
-        d_valid = (d_cnt > 0)                                # (B,N,fH,fW)
-
-        # ---- patch center pixel coords (u,v) ----
-        u0 = (torch.arange(fW, device=device, dtype=torch.float32) + 0.5) * pw - 0.5
-        v0 = (torch.arange(fH, device=device, dtype=torch.float32) + 0.5) * ph - 0.5
-        v_grid, u_grid = torch.meshgrid(v0, u0, indexing="ij")     # (fH,fW)
-        u_grid = u_grid[None, None]                                # (1,1,fH,fW)
-        v_grid = v_grid[None, None]                                # (1,1,fH,fW)
-
-        with autocast(enabled=False):
-            fx = intrinsics[:, :, 0, 0].float()[..., None, None]
-            fy = intrinsics[:, :, 1, 1].float()[..., None, None]
-            cx = intrinsics[:, :, 0, 2].float()[..., None, None]
-            cy = intrinsics[:, :, 1, 2].float()[..., None, None]
-
-            z = d_patch  # (B,N,fH,fW)
-            x = (u_grid - cx) / fx * z
-            y = (v_grid - cy) / fy * z
-
-            R = sensor2egos[:, :, :3, :3].float()
-            t = sensor2egos[:, :, :3, 3].float()[..., None, None]
-
-            X = R[:, :, 0, 0][..., None, None] * x + R[:, :, 0, 1][..., None, None] * y + R[:, :, 0, 2][..., None, None] * z + t[:, :, 0]
-            Y = R[:, :, 1, 0][..., None, None] * x + R[:, :, 1, 1][..., None, None] * y + R[:, :, 1, 2][..., None, None] * z + t[:, :, 1]
-            Z = R[:, :, 2, 0][..., None, None] * x + R[:, :, 2, 1][..., None, None] * y + R[:, :, 2, 2][..., None, None] * z + t[:, :, 2]
-
-            ix = torch.floor((X - float(x_min)) / x_step).to(torch.int64)
-            iy = torch.floor((Y - float(y_min)) / y_step).to(torch.int64)
-
-            valid_main = (
-                d_valid &
-                (ix >= 0) & (ix < Dx) &
-                (iy >= 0) & (iy < Dy) &
-                (Z >= float(z_min)) & (Z < float(z_max))
-            )
-
-        # ---- scatter mean into (B, C, Dx, Dy) ----
-        feat_flat = img_feats.reshape(-1, C)
-        ix_f = ix.reshape(-1)
-        iy_f = iy.reshape(-1)
-        v_f  = valid_main.reshape(-1)
-
-        batch_idx = torch.arange(B, device=device).view(B, 1, 1, 1).expand(B, N, fH, fW).reshape(-1)
-        lin2d = batch_idx * (Dy * Dx) + iy_f * Dx + ix_f
-        lin2d = lin2d[v_f]
-        feat_v = feat_flat[v_f]
-
-        out_sum = torch.zeros((B * Dy * Dx, C), device=device, dtype=torch.float32)
-        out_cnt = torch.zeros((B * Dy * Dx, 1), device=device, dtype=torch.float32)
-        out_sum.index_add_(0, lin2d, feat_v.float())
-        out_cnt.index_add_(0, lin2d, torch.ones((feat_v.shape[0], 1), device=device, dtype=torch.float32))
-
-        out = (out_sum / out_cnt.clamp_min(1.0)).view(B, Dy, Dx, C).permute(0, 3, 2, 1).contiguous()
-        return out.to(dtype=feat_dtype)  # (B, C, Dx, Dy) == (B,2048,32,32) when ds_ratio=4
-
-    @staticmethod
-    def prob_to_logits(p, eps=1e-6):
-        # p: torch.Tensor
-        p = p.clamp(eps, 1.0 - eps)
-        return torch.log(p) - torch.log1p(-p)
 
     def forward(
         self,
@@ -2801,10 +1843,7 @@ class AffordanceHead(BaseModule):
 
         C = x.shape[1]
         if self.use_bev_feats:
-            # img_feats = x.view(B, N, C, fH, fW).permute(0, 1, 3, 4, 2).contiguous()  # (B, N, fH, fW, C)
             img_feats = x.view(B, N, C, H, W).permute(0, 1, 3, 4, 2).contiguous() # (B, N, H, W, C)
-            # bev_feats = self.prepare_bev_feats_deterministic(
-            # bev_feats = self.prepare_bev_feats_deterministic_with_obs( # for Method C.1
             bev_feats = self.prepare_bev_feats_deterministic_with_obs_v2( # for Method C.2
                 depth=depth,
                 img_feats=img_feats,
@@ -2822,105 +1861,18 @@ class AffordanceHead(BaseModule):
             )  # (B, 256, Dx, Dy) = B, 256, 128, 128
             prior_masks = bev_feats[:, -3:, :, :]  # (B, 3, Dx, Dy)
             pc_gate = torch.sigmoid(self.pc_gate(prior_masks))  # (B,1 or 256,Dx,Dy) in [0,1]
-            # if self.training:
-            #     drop_p = 0.2
-            #     if torch.rand((), device=pointcloud_bev_feats.device) < drop_p:
-            #         # pointcloud_bev_feats = 0.0 * pointcloud_bev_feats   # hard
-            #         pointcloud_bev_feats = 0.2 * pointcloud_bev_feats  # soft
 
-            # bev_feats = torch.cat([bev_feats, pc_gate * pointcloud_bev_feats], dim=1)  # (B, 256 + 256 +3, Dx, Dy) # NOTE: this cat must first lss then point to be consistent with init weights
             lss_feats = bev_feats[:, :-3, :, :]  # (B, C, Dx, Dy)
             lss_gated = (1-pc_gate) * lss_feats  # (B, C, Dx, Dy)
             pc_gated  = pc_gate * pointcloud_bev_feats  # (B, 256, Dx, Dy)
             bev_feats = torch.cat([lss_gated, prior_masks, pc_gated], dim=1)  # (B, C + 256 +3, Dx, Dy)
 
-        if context_tokens is not None and self.variant == 'catvisbev':
-            assert self.bev_encoder.cin == 576
-            context_bev_feats = self.prepare_bev_feats_context(
-                depth=depth,
-                img_feats=context_tokens, # B, N, fH, fW, 2048
-                sensor2egos=sensor2egos,
-                intrinsics=intrinsics,
-            ) # B, 2048, 32, 32
-            # # debug
-            # debug_save_path = f'debug_outputs/0_context.npz'
-            # import numpy as np
-            # np.savez_compressed(
-            #     debug_save_path,
-            #     context_bev_feats = context_bev_feats.detach().cpu().numpy(),  # (B, 2048, 32, 32)
-            #     traversable_mask = kwargs['traversable_mask'].detach().cpu().numpy(),  # (B,Dx,Dy)
-            #     visible_mask     = kwargs['visible_mask'].detach().cpu().numpy(),
-            #     affordance_mask  = kwargs['affordance_mask'].detach().cpu().numpy(),
-            # )
-            # print(f"[DEBUG] Saved context_bev_feats to {debug_save_path}")
-            # exit(0)
-            # # end of debug
-            context_bev_feats = self.context_pixshuffle(context_bev_feats) # B, 32, 128, 128
-
-        # # debug see the new 4 masks does expected or not
-        # if not hasattr(self, 'masks_for_debug'):
-        #     self.masks_for_debug = []
-        #     self.imgs_for_debug = []
-        #     self.debug_cnt = 0
-
-        # online_masks = bev_feats[:, -4:, :, :].detach().float().cpu().numpy() # (B,4,Dx,Dy)
-
-        # traversable_mask = kwargs['traversable_mask'].detach().cpu().numpy()  # (B,Dx,Dy)
-        # visible_mask     = kwargs['visible_mask'].detach().cpu().numpy()
-        # affordance_mask  = kwargs['affordance_mask'].detach().cpu().numpy()
-
-        # all_masks = np.stack([
-        #     traversable_mask,
-        #     visible_mask,
-        #     affordance_mask,
-        #     online_masks[:, 0],
-        #     online_masks[:, 1],
-        #     online_masks[:, 2],
-        #     online_masks[:, 3],
-        # ], axis=1)  # (B,7,Dx,Dy)
-
-        # self.masks_for_debug.append(all_masks)
-        # self.imgs_for_debug.append(raw_imgs.detach().cpu().numpy())  # (B,N,3,H,W)
-        # self.debug_cnt += 1
-
-        # if self.debug_cnt >= 9:
-        #     save_path = 'debug_outputs/aff_masks_dbg.npz'
-        #     np.savez_compressed(
-        #         save_path,
-        #         imgs=np.stack(self.imgs_for_debug, axis=0),   # (T,B,N,3,H,W)
-        #         masks=np.stack(self.masks_for_debug, axis=0)  # (T,B,7,Dx,Dy)
-        #     )
-        #     print(f"[DEBUG] Saved affordance masks and imgs to {save_path}")
-        #     exit(0)
-        # # end of debug
-
-
-        # # debug, see how much the model rely on the extra two channels
-        # rand_idx = torch.randperm(128*128, device=bev_feats.device)
-        # to_rand = bev_feats[:, -2:, :, :].view(B, 2, 128*128)
-        # randed = to_rand[:, :, rand_idx].view(B, 2, 128, 128)
-        # bev_feats = torch.cat([bev_feats[:, :-2, :, :], randed], dim=1)
-        # # end of debug
-
-        # # debug
-        # import numpy as np
-        # import cv2
-        # debug_save_path = f'debug_outputs/aff_lss_{self.debug_cnt}.jpg'
-        # nonzero_bev_feats = (np.abs(bev_feats[0].detach().cpu().numpy()).sum(axis=0) > 0)  # (Dx, Dy) bool
-        # bev_img = (nonzero_bev_feats.astype(np.uint8) * 255)
-        # cv2.imwrite(debug_save_path, bev_img)
-        # print(f"[DEBUG] Saved LSS BEV features to {debug_save_path}")
-        # self.debug_cnt += 1
-        # # end of debug
 
         if self.use_bev_feats:
             self.latest_lss_for_debug = bev_feats # (B, C or C+2, Dx, Dy)
-            # obs_masks = bev_feats[:, -2:, :, :]  # (B, 2, Dx, Dy)
-            # raw_bev_feats = bev_feats[:, :-2, :, :]  # (B, C, Dx, Dy)
             obs_masks = bev_feats[:, -3:, :, :]  # (B, 3, Dx, Dy)
             raw_bev_feats = bev_feats[:, :-3, :, :]  # (B, C, Dx, Dy)
             if bev_feats.shape[1] != C:
-                # bev_feats = self.obs_proj(bev_feats)  # (B, C, Dx, Dy)
                 # Method C.3
                 bev_feats = self.obs_proj_bevfusion(bev_feats)  # (B, C, Dx, Dy)
 
@@ -2950,7 +1902,6 @@ class AffordanceHead(BaseModule):
         # fpn_out = self.bevfpn_fuse_2(fpn_out) # B, bev_head_channels, 128, 128
         # aff_logits = self.affordance_head_2(fpn_out).squeeze(1) # (B, Dx, Dy)
         # return aff_logits
-
 
         # # Method A: cat, test found that, made bev feats to 0, iou from 0.8 becomes 0.7, so condition becomes content
         # q = self.query_to_prior(query)                      # (B, 256*4*4)
@@ -3021,7 +1972,6 @@ class AffordanceHead(BaseModule):
         # c4 = self.norm4(c4) * (1.0 + g4) + b4
         # c5 = self.norm5(c5) * (1.0 + g5) + b5
 
-
         # p2, p3, p4, p5 = self.bev_fpn(c2, c3, c4, c5)
         # p3u = F.interpolate(p3, size=p2.shape[-2:], mode="nearest")
         # p4u = F.interpolate(p4, size=p2.shape[-2:], mode="nearest")
@@ -3033,34 +1983,6 @@ class AffordanceHead(BaseModule):
 
         ################### begin of ablation options ###################
 
-        if self.variant == 'filmbev':
-            # Ablation Method 0: Method C: spatial film inside fpn
-            stem, c2, c3, c4, c5 = self.bev_encoder(bev_feats)  # stem & c2: B, 128, 64, 64; c5: B, 1024, 8, 8
-            # ---- build multi-scale prior maps from query ----
-            p16 = self.query_to_prior16(query).view(B, 32, 16, 16)   # (B, prior_ch, 16, 16)
-            p32 = self.prior_up_32(p16)                                      # (B, prior_ch, 32, 32)
-            p64 = self.prior_up_64(p32)                                      # (B, prior_ch, 64, 64)
-            p128 = self.prior_up_128(p64)                                      # (B, prior_ch, 128, 128)
-            # ---- spatial FiLM on C2..C5 ----
-            g2, b2 = self.film2(p128).chunk(2, dim=1)  # (B, c2_ch, 128, 128)
-            g3, b3 = self.film3(p64).chunk(2, dim=1)  # (B, c3_ch, 64, 64)
-            g4, b4 = self.film4(p32).chunk(2, dim=1)  # (B, c4_ch, 32, 32)
-            g5, b5 = self.film5(p16).chunk(2, dim=1) # (B, c5_ch, 16, 16)
-            c2 = self.norm2(c2) * (1.0 + g2) + b2
-            c3 = self.norm3(c3) * (1.0 + g3) + b3
-            c4 = self.norm4(c4) * (1.0 + g4) + b4
-            c5 = self.norm5(c5) * (1.0 + g5) + b5
-
-
-            p2, p3, p4, p5 = self.bev_fpn(c2, c3, c4, c5)
-            p3u = F.interpolate(p3, size=p2.shape[-2:], mode="nearest")
-            p4u = F.interpolate(p4, size=p2.shape[-2:], mode="nearest")
-            p5u = F.interpolate(p5, size=p2.shape[-2:], mode="nearest")
-            fpn_out = p2 + p3u + p4u + p5u
-            fpn_out = self.bevfpn_fuse(fpn_out) # B, bev_head_channels, 128, 128
-
-            aff_logits = self.affordance_head(fpn_out).squeeze(1)  # (B, Dx, Dy)
-            return aff_logits
 
         if self.variant == 'plainbev':
             # Method ablation 1: bev output but no fusion
@@ -3119,95 +2041,6 @@ class AffordanceHead(BaseModule):
             pred_xy = self.bev_xy_head(refined_2048)
             return pred_xy
 
-        if self.variant == 'catattnbev':
-            # Method ablation 4: cat before attn
-            p16 = self.query_to_prior16(query).view(B, 32, 16, 16)   # (B, prior_ch, 16, 16)
-            p32 = self.prior_up_32(p16)                                      # (B, prior_ch, 32, 32)
-            p64 = self.prior_up_64(p32)                                      # (B, prior_ch, 64, 64)
-            bev_feats_ds = F.interpolate(bev_feats, size=(64,64), mode="bilinear", align_corners=False)  # (B, C, 64, 64)
-            valid_128 = (prior_masks.abs().sum(dim=1, keepdim=True) > 0).to(prior_masks.dtype)          # (B, 1, 128, 128)
-            # valid_128 = torch.ones((B, 1, 128, 128), device=bev_feats.device, dtype=bev_feats.dtype) # debug
-            valid_64 = F.max_pool2d(valid_128, kernel_size=2, stride=2)     # if any valid then valid, (B, 1, 64, 64)
-
-            # # debug
-            # save_path = f'debug_outputs/aff_attn_bev.npz'
-            # import numpy as np
-            # traversable_mask = kwargs['traversable_mask'].detach().cpu().numpy()  # (B,Dx,Dy)
-            # visible_mask     = kwargs['visible_mask'].detach().cpu().numpy()
-            # affordance_mask  = kwargs['affordance_mask'].detach().cpu().numpy()
-            # np.savez_compressed(
-            #     save_path,
-            #     valid64 = valid_64.float().detach().cpu().numpy(),  # (B,1,64,64)
-            #     valid128 = valid_128.float().detach().cpu().numpy(), # (B,1,128,128)
-            #     vis = visible_mask,  # (B,Dx,Dy)
-            #     trav = traversable_mask,  # (B,Dx,Dy)
-            #     aff = affordance_mask,  # (B,Dx,Dy)
-            # )
-            # exit(0)
-            # # end of debug
-            
-            attn_bev_feats = torch.cat([bev_feats_ds, p64], dim=1)  # (B, 512+32, 64, 64)
-            attn_bev_feats_1d = attn_bev_feats.flatten(2).permute(0, 2, 1).contiguous()
-            # Hard feature mask + focus attention on valid area only:
-            # gather valid tokens -> self-attn only on them -> scatter back; invalid stays 0 in feature space.
-            valid_64_1d = (valid_64.squeeze(1) >= 0.5).flatten(1)   # (B, 4096) bool
-            lengths = valid_64_1d.sum(dim=1).to(torch.int64)        # (B,)
-            assert lengths.min().item() > 0, "No valid BEV tokens at 64x64; check mask generation."
-            Lmax = int(lengths.max().item())
-
-            C_attn = attn_bev_feats_1d.shape[-1]
-            x_pack = attn_bev_feats_1d.new_zeros((B, Lmax, C_attn))
-            pos_pack = attn_bev_feats_1d.new_zeros((B, Lmax, C_attn))
-            pad_mask = torch.ones((B, Lmax), device=attn_bev_feats_1d.device, dtype=torch.bool)  # True means padded
-
-            pos_1d = self.positional_encoding  # (4096, C_attn)
-            for b in range(B):
-                idx = torch.nonzero(valid_64_1d[b], as_tuple=False).squeeze(1)
-                Lb = int(idx.numel())
-                x_pack[b, :Lb] = attn_bev_feats_1d[b, idx]
-                pos_pack[b, :Lb] = pos_1d[idx].to(dtype=attn_bev_feats_1d.dtype, device=attn_bev_feats_1d.device)
-                pad_mask[b, :Lb] = False
-
-            for i in range(self.num_cross_layers):
-                x = x_pack + pos_pack
-                residual = x_pack
-                x_normed = self.cross_ln_qkv[i](x)
-                attn_out, _ = self.cross_mha[i](
-                    query=x_normed,
-                    key=x_normed,
-                    value=x_normed,
-                    key_padding_mask=pad_mask,
-                    need_weights=False,
-                )
-                x = residual + attn_out
-                residual = x
-                x_normed = self.cross_ln_ffn[i](x)
-                ffn_out = self.cross_ffn[i](x_normed)
-                x = residual + ffn_out
-                x = x.masked_fill(pad_mask.unsqueeze(-1), 0.0)
-                x_pack = x   # for the next layer
-
-            attn_bev_feats_1d_out = attn_bev_feats_1d.new_zeros(attn_bev_feats_1d.shape)
-            for b in range(B):
-                idx = torch.nonzero(valid_64_1d[b], as_tuple=False).squeeze(1)
-                Lb = int(idx.numel())
-                attn_bev_feats_1d_out[b, idx] = x_pack[b, :Lb]
-
-            attn_bev_feats = attn_bev_feats_1d_out.permute(0, 2, 1).contiguous().view(B, self.attn_dim, 64, 64)
-            attn_bev_feats_up = F.interpolate(attn_bev_feats, size=(128, 128), mode="nearest")  # (B, C_attn, 128, 128)
-            attn_bev_feats_up = attn_bev_feats_up * (valid_128 >= 0.5).to(dtype=attn_bev_feats_up.dtype)
-            # note: make fpn away makes it worse
-            stem, c2, c3, c4, c5 = self.bev_encoder(attn_bev_feats_up)  # stem & c2: B, 128, 64, 64; c5: B, 1024, 8, 8
-            p2, p3, p4, p5 = self.bev_fpn(c2, c3, c4, c5)
-            p3u = F.interpolate(p3, size=p2.shape[-2:], mode="nearest")
-            p4u = F.interpolate(p4, size=p2.shape[-2:], mode="nearest")
-            p5u = F.interpolate(p5, size=p2.shape[-2:], mode="nearest")
-            fpn_out = p2 + p3u + p4u + p5u
-            fpn_out = self.bevfpn_fuse(fpn_out) # B, bev_head_channels, 128, 128
-            aff_logits = self.affordance_head(fpn_out).squeeze(1)  # (B, Dx, Dy)
-            # aff_logits = self.affordance_head_2(attn_bev_feats_up).squeeze(1)  # (B, Dx, Dy)
-
-            return aff_logits
 
         # # Method ablation 5: cat before resnet and diffusion
         # # first quick check if setup works
@@ -3255,22 +2088,12 @@ class AffordanceHead(BaseModule):
         #             x = self.diff_infer_scheduler.step(eps_pred.float(), t, x).prev_sample.float()
         #             all_x.append(x.detach().cpu())
                 
-        #         # debug
-        #         import numpy as np
-        #         all_x = torch.stack(all_x, dim=0).permute(1,0,2,3,4).squeeze(2).numpy()  # (B, steps, Dx, Dy)
-        #         path = f'debug_outputs/diffusion_infer.npz'
-        #         np.savez_compressed(path, all_x=all_x)
-        #         print(f"[DEBUG] Saved diffusion inference trajectory to {path}")
-        #         exit(0)
-        #         # end of debug
-
         #         # return logits for downstream; make probabilities valid first
         #         x_logits = self.prob_to_logits(x)
         #         loss = F.binary_cross_entropy_with_logits(x_logits, aff_gt)
         #         print(f"[Diffusion] Inference loss: {loss.item():.4f}")
 
         #         return x_logits.squeeze(1)  # (B,Dx,Dy)
-
 
         # # ---- build multi-scale prior maps from query ----
         # p16 = self.query_to_prior16(query).view(B, 32, 16, 16)   # (B, prior_ch, 16, 16)
@@ -3299,7 +2122,7 @@ class AffordanceHead(BaseModule):
                 intrinsics=intrinsics,
                 blocker_z_range=(-1.4, -0.1),
             )  # (B, C+m, Dx, Dy) = B, proj_c+m, 128, 128
-            bev_feats = bev_feats[:, :-3, :, :]  # remove obs masks to ablate, (B, C, Dx, Dy)
+            bev_feats = bev_feats[:, :-3, :, :]
             p16 = self.query_to_prior16(query).view(B, 32, 16, 16)   # (B, prior_ch, 16, 16)
             p32 = self.prior_up_32(p16)                                      # (B, prior_ch, 32, 32)
             p64 = self.prior_up_64(p32)                                      # (B, prior_ch, 64, 64)
@@ -3407,21 +2230,6 @@ class AffordanceHead(BaseModule):
         # xy = xy.permute(1, 0, 2).contiguous()   # (B, K, 2)
         # xy = xy * std.float() + mean.float()    # de-normalize in fp32
         # xy = xy.to(query.dtype)                 # optional: match rest of pipeline dtype
-
-        # # # debug
-        # # save_path = f'debug_outputs/octo_diff.npz'
-        # # print(f"[DEBUG] the scores: {dbg}")
-        # # import numpy as np
-        # # np.savez_compressed(
-        # #     save_path,
-        # #     mean=mean.cpu().numpy(),
-        # #     std=std.cpu().numpy(),
-        # #     pred_xy=xy.squeeze(1).cpu().numpy(),  # (B, 2)
-        # #     gt_xy=kwargs["gt_xy"].cpu().numpy(),  # (B, 2)
-        # #     scores=dbg
-        # # )
-        # # exit(0)
-        # # # end of debug
 
         # return xy
 
@@ -3559,7 +2367,6 @@ class AffordanceHead(BaseModule):
         #     pred_best_m = (pred_best01 - 0.5) * float(span_m)  # meters, ego-centered
         #     return pred_best_m
 
-
         # # Method ablation 12: direct waypoint
         # pred_xy = self.bev_xy_head(query)
         # return pred_xy
@@ -3584,27 +2391,6 @@ class AffordanceHead(BaseModule):
         #     fpn_out = self.bevfpn_fuse(fpn_out) # B, bev_head_channels, 128, 128
         #     aff_logits = self.wp_mask_head(fpn_out) # (B, num_wp, Dx, Dy)
 
-        if self.variant == 'catvisbev':
-            # Method ablation 14: cat before resnet
-            # ---- build multi-scale prior maps from query ----
-            assert context_bev_feats is not None, 'need visual patches for this variant'
-            p16 = self.query_to_prior16(query).view(B, 32, 16, 16)   # (B, prior_ch, 16, 16)
-            p32 = self.prior_up_32(p16)                                      # (B, prior_ch, 32, 32)
-            p64 = self.prior_up_64(p32)                                      # (B, prior_ch, 64, 64)
-            p128 = self.prior_up_128(p64)                                      # (B, prior_ch, 128, 128)
-
-            bev_feats = torch.cat([bev_feats, p128, context_bev_feats], dim=1)  # (B, C + prior_ch+32, Dx, Dy)
-            stem, c2, c3, c4, c5 = self.bev_encoder(bev_feats)  # stem & c2: B, 128, 64, 64; c5: B, 1024, 8, 8
-            p2, p3, p4, p5 = self.bev_fpn(c2, c3, c4, c5)
-            p3u = F.interpolate(p3, size=p2.shape[-2:], mode="nearest")
-            p4u = F.interpolate(p4, size=p2.shape[-2:], mode="nearest")
-            p5u = F.interpolate(p5, size=p2.shape[-2:], mode="nearest")
-            fpn_out = p2 + p3u + p4u + p5u
-            fpn_out = self.bevfpn_fuse(fpn_out) # B, bev_head_channels, 128, 128
-            aff_logits = self.affordance_head(fpn_out).squeeze(1)  # (B, Dx, Dy)
-
-
-        ################### end of ablation options ###################
 
         # # Method D: query only debug
         # x = self.query_to_prior16(query)  # (B, 32*16*16)
@@ -3627,30 +2413,6 @@ class AffordanceHead(BaseModule):
         # num_layers = 1
         # kv = p2.flatten(-2).permute(0, 2, 1) # (B, HW, 256)
 
-        # # debug
-        # idx = torch.randperm(kv.size(1), device=kv.device)
-        # kv = kv[:, idx, :]               # (B, HW, 256)
-
-        # for _ in range(num_layers):
-        #     res1 = attn_q
-        #     attn_q = self.token_self_attn(x=attn_q, attn_mask=None)  # (B, 2, 256)
-        #     attn_q = self.layer_norm_1(attn_q + res1) # B, 2, 256
-        #     res2 = attn_q
-        #     attn_q, _ = self.bev_cross_attn(
-        #         query=attn_q,
-        #         key=kv + self.positional_encoding.unsqueeze(0).to(p2.device),
-        #         value=kv,
-        #         attn_mask=None,  
-        #         key_padding_mask=key_padding_mask, # ablate this
-        #     )
-        #     attn_q = self.layer_norm_2(attn_q + res2) # B, 2, 256
-        #     attn_q = self.token_mlp(attn_q) + attn_q  # B, 2, 256
-        #     attn_q = self.layer_norm_3(attn_q)  # B, 2, 256
-        #     pix = p2.flatten(-2).permute(0,2,1)  # (B,HW,256)
-        #     mask_logits = torch.einsum("bqc,bkc->bqk", attn_q, pix)  # (B,2,HW)
-        #     mask_logits = mask_logits[:,0].view(B, self.Dx, self.Dy)
-        # aff_logits = mask_logits
-
         # # Method G: refined 
         # if stage == 1:
         #     stage1_bev_feats = torch.cat([geom_bev_feats, aff_logits.unsqueeze(1).detach()], dim=1)  # (B, 4, Dx, Dy)
@@ -3663,45 +2425,4 @@ class AffordanceHead(BaseModule):
         #     r_fpn_out = self.bevfpn_fuse_2(r_fpn_out) # B, bev_head_channels, 128, 128
         #     aff_logits = self.affordance_head_2(r_fpn_out).squeeze(1) + aff_logits.detach()  # (B, Dx, Dy)
 
-
-        # # # debug
-        # # import numpy as np
-        # # debug_save_path = f'debug_outputs/debug_lss_result_{self.debug_cnt}.jpg'
-        # # assert bev_feats.shape[0] == 1, "Debug only supports batch size 1."
-        # # bev_np = bev_feats[0, :, :, :].detach().cpu().numpy()  # (C, Dx, Dy)
-        # # bev_non_zero = np.abs(bev_np).sum(axis=0)                  # (Dx, Dy)
-        # # import cv2
-        # # bev_img = cv2.normalize(bev_non_zero, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
-        # # cv2.imwrite(debug_save_path, bev_img)
-        # # occ_result = aff_logits[0, :, :].detach().cpu().numpy()
-        # # occ_result = np.where(occ_result > 0, 1.0, 0.0).astype(np.uint8) * 255
-        # # debug_occ_save_path = f'debug_outputs/debug_occ_result_{self.debug_cnt}.jpg'
-        # # cv2.imwrite(debug_occ_save_path, occ_result)
-        # # print(f"[DEBUG] Saved LSS BEV features to {debug_save_path} and occ result to {debug_occ_save_path}")
-        # # self.debug_cnt += 1
-        # # # exit(0)
-
         return aff_logits # (B, Dx, Dy)
-    
-
-# bev affordance with diffusion refinement
-from diffusers import DDPMScheduler, DPMSolverMultistepScheduler
-from diffusers.models import UNet2DModel
-from torch.cuda.amp import autocast
-
-
-# bev affordance with diffusion from scratch
-from diffusers import DDPMScheduler, DPMSolverMultistepScheduler
-from diffusers.models import UNet2DModel
-from torch.cuda.amp import autocast
-
-
-    
-from mmdet3d.registry import MODELS
-from mmengine.model import BaseModel
-
-
-from mmengine.evaluator import BaseMetric
-from mmdet3d.registry import METRICS
-
-    

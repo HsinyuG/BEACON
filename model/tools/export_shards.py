@@ -1,22 +1,14 @@
 #!/usr/bin/env python
 # Copyright (c) OpenMMLab. All rights reserved.
-"""Standalone shard exporter for BEACON zero-shot baselines.
+"""Export the validation split as .npz shards for the zero-shot baselines.
 
-This script was extracted verbatim (in logic) from the ``__main__`` block of
-``xtuner/dataset/internvl_dataset.py``. It iterates over an
-``InternVL_V1_5_Dataset_Multiview_PKL`` in eval mode and dumps per-sample
-multiview observations (images, depth, camera matrices, goal, BEV masks) into
-compressed ``.npz`` shards plus a ``manifest.json``.
+Iterates over ``InternVL_V1_5_Dataset_Multiview_PKL`` in evaluation mode and
+writes per-sample multi-view observations (images, depth, camera matrices,
+goal, BEV masks) into compressed ``.npz`` shards plus a ``manifest.json``.
 
-Paths default to the original HPC container layout (data bind-mounted at
-``/data``, model weights at ``/model``). Override with env vars for a local
-machine, e.g.::
-
-    export BEACON_DATA_ROOT=/your/data ; export BEACON_MODEL_ROOT=/your/models
-
-Every hardcoded setting is exposed as an argparse argument whose default
-matches the original container value, so running with no arguments reproduces
-the original behaviour exactly.
+Paths are read from ``BEACON_DATA_ROOT`` and ``BEACON_MODEL_ROOT`` (see
+``scripts/env.sh``). Every setting is an argparse option; the defaults produce
+the shards used in the paper.
 """
 import argparse
 import json
@@ -30,8 +22,7 @@ from tqdm import tqdm
 from xtuner.dataset import InternVL_V1_5_Dataset_Multiview_PKL
 from xtuner.utils import PROMPT_TEMPLATE
 
-# Paths below default to the original HPC container layout (data bind-mounted at
-# /data, model weights at /model). Override with env vars for a local machine.
+# Workspace roots, set by `source scripts/env.sh` (or export them directly).
 BEACON_DATA_ROOT = os.environ.get("BEACON_DATA_ROOT", "/data")
 BEACON_MODEL_ROOT = os.environ.get("BEACON_MODEL_ROOT", "/model")
 
@@ -165,7 +156,6 @@ def main():
             visible_mask=np.asarray(buf["visible_mask"], dtype=bool),          # [N,128,128]
             affordance_mask=np.asarray(buf["affordance_mask"], dtype=bool),    # [N,128,128]
 
-            # raw_img=np.asarray(buf["raw_img"], dtype=np.uint8),            # optional alias to images
         )
         for k in keys:
             buf[k].clear()

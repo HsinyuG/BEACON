@@ -20,8 +20,6 @@ from .refcoco_json import (
 )
 from .utils import decode_base64_to_image, expand2square, load_image
 
-from .habitat_panoramic_dataset import HabitatPanoramicDataset
-
 # ignore FutureWarning in hf datasets
 warnings.simplefilter(action="ignore", category=FutureWarning)
 
@@ -44,5 +42,4 @@ __all__ = [
     "InternVL_V1_5_Dataset",
     "InternVL_V1_5_Dataset_Multiview",
     "InternVL_V1_5_Dataset_Multiview_PKL",
-    "HabitatPanoramicDataset",
 ]

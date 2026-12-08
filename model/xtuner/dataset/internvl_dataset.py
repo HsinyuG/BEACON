@@ -24,11 +24,9 @@ import time
 import re
 from xtuner.perception_modules.oracle_bev import BEVMaskGenerator
 
-# Base directories for the optional / experimental data paths used further below
-# (oracle-BEV mask generation and the freespace-loss occupancy cache). They default
-# to the original HPC container layout; override via env vars on a local machine.
-# NOTE: the freespace-loss branch is disabled by default (use_freespace_loss=False),
-# so these paths are only touched if that experimental path is re-enabled.
+# Data roots for the optional oracle-BEV masks and free-space loss cache. The
+# free-space loss is off by default (use_freespace_loss=False), so the released
+# configs do not read these paths.
 _BEACON_DATA_ROOT = os.environ.get("BEACON_DATA_ROOT", "/data")
 _BEACON_FALCON_DATA = os.environ.get("FALCON_DATA_ROOT", "/data")
 _BEACON_CACHE_ROOT = os.environ.get("BEACON_CACHE_ROOT", "./beacon_cache")
@@ -242,7 +240,6 @@ class InternVL_V1_5_Dataset(Dataset):
             self.data.extend(json_data)
             self.image_folder.extend([image_folder] * len(json_data))
 
-            # TODO: multi process
             for data_item in json_data:
                 if "length" in data_item:
                     token_length = data_item["length"]  # include image token
@@ -546,7 +543,6 @@ class InternVL_V1_5_Dataset_Multiview(InternVL_V1_5_Dataset):
             self.data.extend(json_data)
             self.image_folder.extend([image_folder] * len(json_data))
 
-            # TODO: multi process
             for data_item in json_data:
                 if "length" in data_item:
                     token_length = data_item["length"]  # include image token
@@ -578,23 +574,8 @@ class InternVL_V1_5_Dataset_Multiview(InternVL_V1_5_Dataset):
                             and data_item["image_wh"] is not None
                         ):
                             raise NotImplementedError
-                            # # more accurate calculation of image token
-                            # image_wh = data_item["image_wh"]
-                            # if isinstance(image_wh[0], list):
-                            #     image_wh = image_wh[0]
-                            # image_token = total_image_token(
-                            #     image_wh,
-                            #     self.min_dynamic_patch,
-                            #     self.max_dynamic_patch,
-                            #     self.image_size,
-                            #     self.use_thumbnail,
-                            # )
-                            # image_token = self.patch_token * image_token
                         else:
                             # max_dynamic_patch + use_thumbnail
-                            # image_token = self.patch_token * (
-                            #     self.max_dynamic_patch + self.use_thumbnail
-                            # )
                             # new added
                             # Fallback: assume each image uses the max patch count + thumbnail flag
                             image_token = len(image_files) * self.patch_token * (
@@ -604,7 +585,6 @@ class InternVL_V1_5_Dataset_Multiview(InternVL_V1_5_Dataset):
 
                         token_length = token_length + image_token
                     else:
-                        # token_length = -token_length
                         raise NotImplementedError
 
                 self.group_length.append(token_length)
@@ -625,9 +605,6 @@ class InternVL_V1_5_Dataset_Multiview(InternVL_V1_5_Dataset):
         out_data_dict = {}
         if data_dict.get("image", None) is not None:
             image_files = data_dict["image"]
-            # if isinstance(image_file, (list, tuple)):
-            #     assert len(image_file) == 1
-            #     image_file = image_file[0]
             if not isinstance(image_files, (list, tuple)):
                 image_files = [image_files]
 
@@ -637,7 +614,6 @@ class InternVL_V1_5_Dataset_Multiview(InternVL_V1_5_Dataset):
             for single_image_file in image_files:
 
                 try:
-                    # image = self.get_image(os.path.join(image_folder, single_image_file))
                     # new added, handle different types of image file inputs
                     if isinstance(single_image_file, (str, PathLike)):
                         folder = image_folder or ""  # handle None
@@ -656,27 +632,15 @@ class InternVL_V1_5_Dataset_Multiview(InternVL_V1_5_Dataset):
                     self.image_size,
                     self.use_thumbnail,
                 )
-                # pixel_values = [self.transformer(image) for image in images]
-                # pixel_values = torch.stack(pixel_values)
-                # out_data_dict["pixel_values"] = pixel_values
                 transformed = [self.transformer(image) for image in images]
                 pixel_value_chunks.extend(transformed)
 
-                # num_image_tokens = pixel_values.shape[0] * self.patch_token
                 num_image_tokens = len(transformed) * self.patch_token
-                # image_token_str = (
-                #     f"{self.IMG_START_TOKEN}"
-                #     f"{self.IMG_CONTEXT_TOKEN * num_image_tokens}"
-                #     f"{self.IMG_END_TOKEN}"
-                # )
                 image_token_blocks.append(
                     f"{self.IMG_START_TOKEN}"
                     f"{self.IMG_CONTEXT_TOKEN * num_image_tokens}"
                     f"{self.IMG_END_TOKEN}"
                 )
-            # token_dict = self.get_inputid_labels(
-            #     data_dict["conversations"], image_token_str
-            # )
             pixel_values = torch.stack(pixel_value_chunks)
             out_data_dict["pixel_values"] = pixel_values
 
@@ -692,11 +656,9 @@ class InternVL_V1_5_Dataset_Multiview(InternVL_V1_5_Dataset):
             )
         return out_data_dict
     
-
     def get_inputid_labels(self, conversations, image_token_blocks) -> dict:
         input = ""
         out_conversation = []
-        # print("[InternVL_V1_5_Dataset_Multiview] Debug: ", image_token_blocks)
         while conversations and conversations[0]["from"] == "gpt":
             # Skip the first one if it is from gpt
             conversations = conversations[1:]
@@ -712,9 +674,6 @@ class InternVL_V1_5_Dataset_Multiview(InternVL_V1_5_Dataset):
                     )
                     msg["value"] = msg["value"].replace("<image>", "")
                 if "<image>" in msg["value"]:
-                    # msg["value"] = msg["value"].replace("<image>", "").strip()
-                    # msg["value"] = image_token_str + "\n" + msg["value"]
-                    # msg["value"] = msg["value"].strip()
                     # Replace each <image> with the next block in order
                     parts = msg["value"].split("<image>")
                     new_msg = parts[0].strip()
@@ -777,8 +736,7 @@ class InternVL_V1_5_Dataset_Multiview(InternVL_V1_5_Dataset):
         return {"input_ids": input_ids, "labels": labels}
     
 
-
-import os, math, pickle, tempfile
+import os, math, pickle
 from typing import Dict, Iterator, List, Optional, Tuple
 
 import cv2
@@ -792,7 +750,6 @@ class SingleFrameLoader:
         self,
         ann_file: str,
         dataset_root: str,
-        # snap_thresh: float = 0.5,
         fov_deg: float = 90.0,
         out_hw: Tuple[int, int] = (512, 512),
         use_dynamic: bool = False,
@@ -808,7 +765,6 @@ class SingleFrameLoader:
         self.data_list: List[Dict] = ann["data_list"]
 
         self.dataset_root = dataset_root
-        # self.snap_thresh = float(snap_thresh)
         self.fov_deg = float(fov_deg)
         self.out_hw = out_hw
         # Backwards-compat: keep `use_dynamic`, but prefer `use_version` if provided.
@@ -823,10 +779,8 @@ class SingleFrameLoader:
         self.navmesh_root = os.path.join(dataset_root, "scene_datasets", "mp3d")
         self.split = split
         if 'overfit' in ann_file:
-            self.split = 'train' # in overfitting we should keep it same
-        # self.split = 'val' # BUG: in overfitting we should keep it same
+            self.split = 'train'
         print(f"[SingleFrameLoader] Dataset split: {self.split}")
-        # self.pf_cache: Dict[str, habitat_sim.PathFinder] = {}
         self.return_imgs = return_imgs
         self.ann_file = ann_file
 
@@ -933,46 +887,6 @@ class SingleFrameLoader:
         )
         return crop
     
-    def pano_to_linear_slice(
-        self,
-        pano_bgr: np.ndarray,
-        fov_deg: float = 90.0,
-        out_hw: Tuple[int, int] = (512, 512),
-        yaw_deg: float = 0.0,
-        pitch_deg: float = 0.0,
-        interp: int = cv2.INTER_LINEAR,
-    ) -> np.ndarray:
-        """Equirect pano -> linear yaw/phi crop (no rectilinear projection)."""
-        H_p, W_p = pano_bgr.shape[:2]
-        H_o, W_o = out_hw
-
-        yaw_center = math.radians(yaw_deg)
-        yaw_span = math.radians(fov_deg)
-        pitch_center = math.radians(pitch_deg)
-
-        # Output pixel grid
-        j, i = np.meshgrid(np.arange(W_o), np.arange(H_o))
-
-        # Linear yaw per column
-        yaw = yaw_center + ((j + 0.5) / W_o - 0.5) * yaw_span  # radians
-        u = (yaw + math.pi) / (2.0 * math.pi) * W_p  # equirect x
-
-        # Linear phi (elevation) per row around pitch_center; span proportional to output height
-        phi_span = math.pi * (H_o / H_p)  # adjust if you want a tighter/looser vertical crop
-        phi = pitch_center + (0.5 - (i + 0.5) / H_o) * phi_span
-        v = (math.pi / 2.0 - phi) / math.pi * H_p  # equirect y
-
-        u = u.astype(np.float32)
-        v = v.astype(np.float32)
-
-        return cv2.remap(
-            pano_bgr,
-            u,
-            v,
-            interpolation=interp,
-            borderMode=cv2.BORDER_WRAP,
-        )
-
 
     def _find_pano(
         self, scene: str, token: str, vhash: str, *, capture_version: str
@@ -1057,7 +971,6 @@ class SingleFrameLoader:
         Correct in vfov ring (|phi|<=ring_vfov/2). Outside ring: replicate boundary rows.
         Assumes pano center column is yaw=0, and the 4 faces are at 0/90/180/-90.
         """
-        # BUG: this ring we didn't use the top and bottom surface so if we crop in the middle it will have leaked corners. refer to debug_outputs/debug_intermediate_lss_attn.ipynb
         d = pano_depth_patch.astype(np.float32).copy()
         Hp, Wp = d.shape
 
@@ -1197,7 +1110,6 @@ class SingleFrameLoader:
 
         return (gs, dist) if return_dist else gs
 
-
     def _proc_one(self, e: Dict, *, capture_version: str) -> Optional[Dict]:
         instr = str(e.get("sub_instruction", "")).strip()
         if not instr:
@@ -1262,62 +1174,8 @@ class SingleFrameLoader:
                     )
                     affordance_gt_bin = (dist <= 10.0)
 
-                    # # waypoint masks (num_wp=6): (6,H,W) uint8
-                    # wps_xy = np.asarray(fixed_local, dtype=np.float32)[:, :2]
-                    # num_wp = 6
-                    # if wps_xy.shape[0] < num_wp:
-                    #     pad = np.repeat(wps_xy[-1:, :], repeats=(num_wp - wps_xy.shape[0]), axis=0)
-                    #     wps_xy = np.concatenate([wps_xy, pad], axis=0)
-                    # elif wps_xy.shape[0] > num_wp:
-                    #     wps_xy = wps_xy[:num_wp]
-
-                    # Hm, Wm = region.shape
-                    # wp_mask = np.zeros((num_wp, Hm, Wm), dtype=np.uint8)
-                    # for k in range(num_wp):
-                    #     xk, yk = float(wps_xy[k, 0]), float(wps_xy[k, 1])
-                    #     ik = int(round((xk - (x_min + 0.5 * res)) / res))
-                    #     jk = int(round((yk - (y_min + 0.5 * res)) / res))
-                    #     if ik < 0 or ik >= Hm or jk < 0 or jk >= Wm:
                     #         continue
 
-                    #     region_k = region
-                    #     if bool(vis[ik, jk]) and not bool(region[ik, jk]):
-                    #         region_k = region.copy()
-                    #         region_k[ik, jk] = True
-
-                    #     _, dist_k = self.bounded_geodesic_gaussian_cells(
-                    #         region_k,
-                    #         ik,
-                    #         jk,
-                    #         rmax_cells=10.0,
-                    #         return_dist=True,
-                    #     )
-                    #     wp_mask[k] = (dist_k <= 10.0).astype(np.uint8)
-                    # # debug
-                    # try:
-                    #     assert (affordance_gt_bin == aff * vis).all(), "Affordance GT mismatch with ann mask"
-                    # except AssertionError as err:
-                    #     print(f"AssertionError: {err}")
-                    #     token = str(e.get("token", ""))
-                    #     if not hasattr(self, "_debug_count"):
-                    #         self._debug_count = 0
-                    #     else:
-                    #         self._debug_count += 1
-                    #     save_path = f'debug_outputs/0_pipeline_{self._debug_count}.npz'
-                    #     np.savez_compressed(
-                    #         save_path,
-                    #         affordance_gt_prob=affordance_gt_prob,
-                    #         affordance_gt_bin=affordance_gt_bin,
-                    #         dist=dist,
-                    #         vis=vis,
-                    #         trav=trav,
-                    #         aff=aff,
-                    #         token=token,
-                    #     )
-                    #     print(f"Saved debug npz to {save_path}")
-                    #     # exit(0)
-                    #     # end of debug
-                    
                 else:
                     raise NotImplementedError
                     visible_affordance_mask = vis & aff
@@ -1356,27 +1214,11 @@ class SingleFrameLoader:
                 print(f"Reject: all_navigable=False | scene={scene} token={token} vp={vp}")
             return None
 
-        # pf = self._pf(scene)
-
         base_pos = np.asarray(e["habitat_base_position"], dtype=np.float32).reshape(3)
 
         # magic fix (keep)
         base_yaw_rad = self.yaw_to_rad_auto(e["habitat_base_yaw"] + math.pi / 2)
         base_yaw_deg = self.yaw_rad_to_deg_wrapped(base_yaw_rad)
-
-        # # snap base (keep current behavior)
-        # base_snap = snap_or_fail(pf, base_pos, self.snap_thresh)
-        # if base_snap is None:
-        #     if self.verbose:
-        #         d = np.linalg.norm(pf.snap_point(base_pos) - base_pos)
-        #         print(f"Snap base failed: dist={d:.3f} > {self.snap_thresh:.3f}")
-        #     return None
-        # base_pos = base_snap
-
-        # if not pf_is_navigable(pf, base_pos, 2.0):
-        #     if self.verbose:
-        #         print("Base not navigable (even after snap)")
-        #     return None
 
         # waypoints in Habitat (NO waypoint snapping / nav checks; trust all_navigable)
         wps = np.asarray(e["habitat_fixed_waypoints_position"], dtype=np.float32)
@@ -1420,7 +1262,6 @@ class SingleFrameLoader:
         for n, off in dirs.items():
             if self.return_imgs:
                 imgs[n] = self.pano_to_perspective(pano, self.fov_deg, self.out_hw, base_yaw_deg + off, 0.0)
-                # depths[n] = self.pano_to_perspective(depth, self.fov_deg, self.out_hw, base_yaw_deg + off, 0.0, interp=cv2.INTER_NEAREST)
                 # 1) sample corrected *range* pano
                 depth_range = self.pano_to_perspective(
                     depth_range_pano, self.fov_deg, self.out_hw, base_yaw_deg + off, 0.0, interp=cv2.INTER_NEAREST
@@ -1457,12 +1298,11 @@ class SingleFrameLoader:
             'navigable_mask_path': e.get('navigable_mask_path', None),
             'affordance_gt_prob': affordance_gt_prob if 'affordance_gt_prob' in locals() else None,
             'affordance_gt_bin': affordance_gt_bin if 'affordance_gt_bin' in locals() else None,
-            # 'wp_mask': wp_mask if 'wp_mask' in locals() else None,
             'instruction_id': e.get('instruction_id', None),
             'sub_index': e.get('sub_index', None),
         }
 
-from typing import Callable, Dict, Iterable, List, Optional
+from typing import Dict, List, Optional
 from tqdm import tqdm
 
 class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
@@ -1483,7 +1323,7 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
         self.template = template
         self.max_length = max_length
 
-        self.output_mode = output_mode  # "RoboPoint" or "Affordance" or "VQA"
+        self.output_mode = output_mode  # "Affordance" or "VQA" (+ "_eval")
 
         self.cfg = AutoConfig.from_pretrained(model_path, trust_remote_code=True)
         if self.cfg.llm_config.architectures[0] == "Phi3ForCausalLM":
@@ -1555,64 +1395,22 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
         )
         self.pkl_path = pkl_path
 
-
         for sample in tqdm(self.pkl_loader, total=len(self.pkl_loader), desc="Loading anchor frames from PKL which is a subset of"):
-            # images_dict = sample.get("images", {})
-            # # Keep order deterministic
-            # ordered_keys = ["front", "left", "back", "right"]
-            # images = [images_dict[k] for k in ordered_keys if k in images_dict]
-            # convs = self.build_conversations_from_sample(sample)
-
-            # data_item = {
-            #     "image": images,
-            #     "conversations": convs,
-            # }
-            # extras = {k: v for k, v in sample.items() if k not in ("images", "depths", "instruction", "meta_action")}
-            # data_item.update(copy.deepcopy(extras))
-            # # print("[debug] ", data_item.keys())
-            # self.data.append(data_item)
-            # self.image_folder.append(None)  # not used in on-the-fly mode
-
-            # conversations = "\n".join([temp["value"] for temp in convs])
-            # str_length = len(conversations)
-            # if str_length not in self.conv2length_text:
-            #     token_length = self.tokenizer(
-            #         conversations, return_tensors="pt", padding=False, truncation=False
-            #     ).input_ids.size(1)
-            #     self.conv2length_text[str_length] = token_length
-            # else:
-            #     token_length = self.conv2length_text[str_length]
-
-            # image_token = len(images) * self.patch_token * (
-            #     self.max_dynamic_patch + self.use_thumbnail
-            # )
-            # token_length = token_length + image_token
-            # self.group_length.append(token_length)
 
             pano_path = sample["pano_path"]
             depth_path = sample["depth_paths"]
             base_yaw_deg = sample["agent_yaw_hab_rad"] * 180.0 / np.pi  # adjust if needed
             instr = sample.get("instruction", "")
             meta_action = sample.get("meta_action", "")
-            # convs = self.build_conversations_from_sample(sample)
-            if self.output_mode == "RoboPoint" or self.output_mode == "RoboPoint_eval":
-                variant_specs = [{"variant": "RoboPoint"}]
-            elif self.output_mode == "VQA" or self.output_mode == "VQA_eval":
+            if self.output_mode == "VQA" or self.output_mode == "VQA_eval":
                 variant_specs = [{"variant": "RawChat"}]
             elif self.output_mode == "Affordance":
                 variant_specs = [
                     {"variant": "SingleTokenEmbedding"},
-                    # {"variant": "RawChat"}, # debug ablate
                 ]
             elif self.output_mode == "Affordance_eval":
                 variant_specs = [
                     {"variant": "SingleTokenEmbedding"},
-                    # {"variant": "RawChat"}, # BUG : not sure why ste is severely wrong
-                ]
-            elif self.output_mode == "LSSAttn" or self.output_mode == "LSSAttn_eval":
-                variant_specs = [
-                    {"variant": "LSSAttn"},
-                    # {"variant": "RawChat"},
                 ]
             else:
                 raise NotImplementedError
@@ -1659,61 +1457,7 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
             self.idx_affordance = [i for i, d in enumerate(self.data) if d["variant"] == "SingleTokenEmbedding"]
             self.idx_chat  = [i for i, d in enumerate(self.data) if d["variant"] == "RawChat"]
 
-        # # compute region label class frequencies
-        # self.region_class_freq = {}
-        # print(len(self.data))
-        # for sample in self.data:
-        #     region_label = sample.get("region_label", [])
-        #     self.region_class_freq[region_label] = self.region_class_freq.get(region_label, 0) + 1
-        # total_regions = sum(self.region_class_freq.values())
-        # # for lbl in self.region_class_freq:
-        # #     self.region_class_freq[lbl] /= total_regions
-        # # debug
-        # region_label_to_names = {
-        #     0: "FRONT_SMALL",
-        #     1: "FRONT_BIG",
-        #     2: "FRONTLEFT_SMALL",
-        #     3: "FRONTLEFT_BIG",
-        #     4: "LEFT_SMALL",
-        #     5: "LEFT_BIG",
-        #     6: "BACKLEFT_SMALL",
-        #     7: "BACKLEFT_BIG",
-        #     8: "BACK_SMALL",
-        #     9: "BACK_BIG",
-        #     10: "BACKRIGHT_SMALL",
-        #     11: "BACKRIGHT_BIG",
-        #     12: "RIGHT_SMALL",
-        #     13: "RIGHT_BIG",
-        #     14: "FRONTRIGHT_SMALL",
-        #     15: "FRONTRIGHT_BIG",
-        # }
-        # print("Region class frequencies:")
-        # for lbl, freq in self.region_class_freq.items():
-        #     print(f"Region label {region_label_to_names.get(lbl, 'UNKNOWN')}: freq={freq:.4f}")
-        # # Region label RIGHT_SMALL: freq=0.0562
-        # # Region label FRONTRIGHT_SMALL: freq=0.1140
-        # # Region label FRONT_BIG: freq=0.1282
-        # # Region label BACKLEFT_BIG: freq=0.0252
-        # # Region label FRONT_SMALL: freq=0.1455
-        # # Region label LEFT_BIG: freq=0.0730
-        # # Region label FRONTRIGHT_BIG: freq=0.1087
-        # # Region label FRONTLEFT_SMALL: freq=0.1035
-        # # Region label RIGHT_BIG: freq=0.0389
-        # # Region label LEFT_SMALL: freq=0.0473
-        # # Region label FRONTLEFT_BIG: freq=0.0972
-        # # Region label BACK_SMALL: freq=0.0079
-        # # Region label BACK_BIG: freq=0.0131
-        # # Region label BACKLEFT_SMALL: freq=0.0158
-        # # Region label BACKRIGHT_SMALL: freq=0.0084
-        # # Region label BACKRIGHT_BIG: freq=0.0173
-        # # so 18.4 times difference between most/least frequent regions
-        # exit(0)
-
-        # # box pipeline
-        # self.box_pipeline = BoxPipeline()
-
         self.oracle_bev_generator = BEVMaskGenerator(
-            # ann_file="<FALCON_DATA>/captures_v3_val_S9hNv5qa7GM/scanS9hNv5qa7GM_Landmark-RxR-dynamic.pkl",
             ann_file=f'{_BEACON_FALCON_DATA}/captures_v3_val_2azQ1b91cZZ/scan2azQ1b91cZZ_Landmark-RxR-dynamic.pkl',
             out_dir=f"{_BEACON_CACHE_ROOT}/traversable_masks",
             outer_half_xy=6.4,
@@ -1797,22 +1541,6 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
         assert hasattr(self, "tokenizer")
         target_tokens = ['[TGT]']
         region_tokens = [
-            # '[FRONT_SMALL]',
-            # '[FRONT_BIG]',
-            # '[FRONTLEFT_SMALL]',
-            # '[FRONTLEFT_BIG]',
-            # '[LEFT_SMALL]',
-            # '[LEFT_BIG]',
-            # '[BACKLEFT_SMALL]',
-            # '[BACKLEFT_BIG]',
-            # '[BACK_SMALL]',
-            # '[BACK_BIG]',
-            # '[BACKRIGHT_SMALL]',
-            # '[BACKRIGHT_BIG]',
-            # '[RIGHT_SMALL]',
-            # '[RIGHT_BIG]',
-            # '[FRONTRIGHT_SMALL]',
-            # '[FRONTRIGHT_BIG]',
         ]
         special_tokens = target_tokens + region_tokens
         self.tokenizer.add_tokens(special_tokens, special_tokens=True)
@@ -1883,30 +1611,6 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
         )
         return warped[0, 0] > 0.5
 
-    def _neighbor_indices(self, sample, index):
-        iid = sample.get("instruction_id", None)
-        sub_idx = sample.get("sub_index", None)
-        if iid is None or sub_idx is None:
-            return [index]
-        try:
-            sub_idx = int(sub_idx)
-        except Exception:
-            return [index]
-
-        picked = []
-        for sidx in (sub_idx, sub_idx + 1):
-            picked.extend(self._instruction_sub_lookup.get(iid, {}).get(sidx, []))
-        if index not in picked:
-            picked.insert(0, index)
-
-        uniq = []
-        seen = set()
-        for k in picked:
-            if k in seen:
-                continue
-            seen.add(k)
-            uniq.append(k)
-        return uniq if len(uniq) > 0 else [index]
 
     def _neighbor_raw_descs(self, sample, keep=(0, 1)):
         """
@@ -1956,17 +1660,11 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
             )
         return uniq
 
-
     def _materialize_raw_desc(self, desc):
         depth_path = self.pkl_loader._find_depth(
-            # desc["scene"], desc["token"], desc["viewpoint_hash"], capture_version=desc["capture_version"]
             desc["scene"], desc["token"], desc["viewpoint_hash"], capture_version="static" # this is for another bug that ped moving too slow in sim
         )
         if depth_path is None:
-            # raise FileNotFoundError(
-            #     f"Missing depth for raw neighbor scene={desc['scene']} token={desc['token']} "
-            #     f"vhash={desc['viewpoint_hash']} capture={desc['capture_version']}"
-            # )
             return None
         return {
             "depth_path": depth_path,
@@ -1980,21 +1678,11 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
         }
     
     def prepare_data(self, index):
-    #     out = super().prepare_data(index)
-    #     if out is None:
-    #         return None
-    #     sample = self.data[index]
-    #     # attach everything except the fields the base already handled
-    #     extras = {k: v for k, v in sample.items() if k not in ("images", "depths", "instruction", "meta_action")}
-    #     out.update(copy.deepcopy(extras))  # or setdefault("meta", ...)
-    #     # print("[debug] prepared data keys:", out.keys())
-    #     return out
 
         sample = self.data[index]
 
         # load pano/depth
         pano = cv2.imread(sample["pano_path"], cv2.IMREAD_COLOR)
-        # depth = np.load(sample["depth_path"]) if sample.get("depth_path") else None
         depth_pano_patch = np.load(sample["depth_path"]) if sample.get("depth_path") else None
         depth_pano_range = self.pkl_loader.rectify_patchwork_pano_depth_to_range_ring(
             depth_pano_patch, max_depth=10.0, ring_vfov_deg=90.0, invalid_to=10.0
@@ -2011,16 +1699,6 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
                     pano, self.pkl_loader.fov_deg, self.pkl_loader.out_hw, base_yaw_deg + off, 0.0, interp=cv2.INTER_LINEAR
                 )
             )
-            # images.append(
-            #     self.pkl_loader.pano_to_linear_slice(
-            #         pano, self.pkl_loader.fov_deg, self.pkl_loader.out_hw, base_yaw_deg + off, 0.0, interp=cv2.INTER_LINEAR
-            #     )
-            # )
-            # depths.append(
-            #     self.pkl_loader.pano_to_perspective(
-            #         depth, self.pkl_loader.fov_deg, self.pkl_loader.out_hw, base_yaw_deg + off, 0.0, interp=cv2.INTER_NEAREST
-            #     )
-            # )
             # 1) crop range depth from corrected pano
             depth_range = self.pkl_loader.pano_to_perspective(
                 depth_pano_range,
@@ -2033,29 +1711,6 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
 
             # 2) convert range -> plane z-depth (so it's "normal depth" again)
             depths.append(self.pkl_loader.range_to_plane_depth_z(depth_range))
-
-        
-        # # debug
-        # print(f"[debug] viewpoint: {sample['token']} at yaw {base_yaw_deg:.2f}°")
-        # current_id = sample['viewpoint_hash']
-        # cv2.imwrite(f'debug_outputs/debug_tile_left_{current_id}.jpg', images[1])
-        # cv2.imwrite(f'debug_outputs/debug_tile_right_{current_id}.jpg', images[3])
-        # cv2.imwrite(f'debug_outputs/debug_tile_front_{current_id}.jpg', images[0])
-        # cv2.imwrite(f'debug_outputs/debug_tile_back_{current_id}.jpg', images[2])
-        # print("111")
-        # print("[debug] img shape:", images[0].shape, images[1].shape, images[2].shape, images[3].shape)
-        # print("[debug] depth shape:", depths[0].shape, depths[1].shape, depths[2].shape, depths[3].shape)
-        # print("[debug] img dtype min max:", images[0].dtype, images[0].min(), images[0].max())
-        # print("[debug] instruction:", sample['instruction'])
-        # print("[debug] p_goal shape:", sample['p_goal'].shape, sample['p_goal'])
-        # exit(0)
-
-        # # prepare the boxes as nodes
-        # detected_boxes, selected_boxes = self.box_pipeline.run(
-        #     images, depths, sample['conversations'], p_goal=sample['p_goal']
-        # )
-        # sample['detected_boxes'] = detected_boxes
-        # sample['selected_boxes'] = selected_boxes
 
         pixel_value_chunks = []
         image_token_blocks = []
@@ -2102,12 +1757,6 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
             out["traversable_mask"] = torch.from_numpy(A)  # uint8
             out["visible_mask"] = torch.from_numpy(B)
             out["affordance_mask"] = torch.from_numpy(C)
-
-            # visible_affordance = np.logical_and(B, C).astype(np.uint8)  # (128,128)
-            # if visible_affordance.sum() == 0:
-            #     print(f"[warning] Skipping zero visible affordance mask for sample idx {index} token {sample.get('token')}")
-            #     return None
-            # BUG: this will trigger rand another which will change the evaluation metrics from time to time, so we move it to SingleFrameLoader
 
         else:
             raise RuntimeError(f"Missing navigable_mask_path in sample idx {index} token {sample.get('token')}")
@@ -2178,49 +1827,14 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
                 free_merged = free_merged | free_nbr_in_cur
                 free_merged_debug_list.append(free_nbr_in_cur)
 
-            # pseudo_bound = (free_merged & maskA_cur).to(torch.float32)
             pseudo_bound = free_merged.to(torch.float32)
             out["pseudo_bound"] = pseudo_bound
-
-        # # debug
-        # debug_path = f'debug_outputs/0_pseudo_label.npz'
-        # np.savez_compressed(
-        #     debug_path,
-        #     free_merged=free_merged.cpu().numpy(),
-        #     maskA_cur=maskA_cur.cpu().numpy(),
-        #     pseudo_bound=pseudo_bound.cpu().numpy(),
-        #     free_merged_debug_list=[m.cpu().numpy() for m in free_merged_debug_list],
-        #     traversable_mask=out['traversable_mask'].cpu().numpy(),
-        #     visible_mask=out['visible_mask'].cpu().numpy(),
-        #     affordance_mask=out['affordance_mask'].cpu().numpy(),
-        # )
-        # print(f"[pipeline] saved debug pseudo-label components to {debug_path}")
-        # iid = sample["instruction_id"]
-        # cur = int(sample["sub_index"])
-        # all_sub = sorted(self._raw_instruction_sub_lookup[iid].keys())
-        # is_last = (cur == all_sub[-1])
-        # actual_n = len(free_merged_debug_list)
-        # if actual_n == 1:
-        #     assert is_last, (
-        #         f"[pseudo-label] actual_n==1 but current is not last sub_index. "
-        #         f"instruction_id={iid}, cur={cur}, all_sub={all_sub}, token={sample.get('token')}"
-        #     )
-        # # exit(0)
-        # # end of debug
-
 
         if 'eval' not in self.output_mode:
             use_freespace_loss = False
             if use_freespace_loss:
                 if 'traversable_mask' in out and out['traversable_mask'] is not None:
                     curr_token = sample.get("token")
-                    # # debug
-                    # save_path = f'debug_outputs/debug_sdf.npz'
-                    # occ_field = self._sdf_from_mask(out['traversable_mask'], eight_neigh=True, d0_cells=1)  # (H, W) float32
-                    # np.savez_compressed(save_path, occ_field=occ_field, raw_occ=out['traversable_mask'].numpy())
-                    # print(f"[pipeline] saved debug sdf to {save_path}")
-                    # exit(0)
-                    # # end of debug
                     try:
                         occ_field = np.load(os.path.join(
                             f'{_BEACON_CACHE_ROOT}/temp_occ_field',
@@ -2234,7 +1848,6 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
                         np.save(save_path, occ_field)
                         print(f"[pipeline] saved sdf to {save_path}")
                     out['occ_field'] = occ_field  # (H, W) float32
-                    # exit(0)
                 else:
                     occ_label_path = f'{_BEACON_FALCON_DATA}/captures_v3_train_S9hNv5qa7GM/multi_yaw_traversable_masks'
                     curr_base_yaw_rad = (sample['agent_yaw_hab_rad'] + 2*math.pi) % (2*math.pi) # wrap to [0, 2pi]
@@ -2252,30 +1865,6 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
                     occ_label = combined_mask[curr_base_yaw_bin].astype(np.uint8)  # (H, W)
                     out['occ_label'] = occ_label
 
-                    # # debug
-                    # import matplotlib.pyplot as plt
-                    # plt.imshow(occ_label)
-                    # plt.xlabel('+y (leftward)')
-                    # plt.ylabel('+x (forward)')
-                    # plt.colorbar()
-                    # plt.savefig(f'debug_outputs/{current_id}_occ.png', bbox_inches='tight', dpi=150)
-                    # plt.close()
-                    # print("222")
-
-                    # # debug
-                    # from xtuner.perception_modules.oracle_bev import BEVMaskGenerator
-                    # BEVMaskGenerator.save_vis(traversable_mask=occ_label, save_path='debug_outputs/debug_occ_combined.jpg')
-                    # exit(0)
-                    # occ_field = self._sdf_from_mask(occ_label, eight_neigh=True)  # (H, W) float32
-                    # distance_field = self._distance_from_mask(
-                    #     occ_label, sample['p_goal'][:2], x_min=-6.4, y_min=-6.4, res=0.2
-                    # )  # (H, W) float32
-                    # # geodesic_field = self._geodesic_distance_from_mask(
-                    # #     occ_label, sample['p_goal'][:2], x_min=-6.4, y_min=-6.4, res=0.2
-                    # # )  # (H, W) float32
-                    # # out['geodesic_field'] = geodesic_field  # (H, W) float32
-                    # out['distance_field'] = distance_field  # (H, W) float32
-                    # out['occ_field'] = occ_field  # (H, W) float32
                     occ_field = None
                     distance_field = None
                     for attempt in range(3):
@@ -2330,19 +1919,6 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
                         occ_label = combined_mask[curr_base_yaw_bin].astype(np.uint8)  # (H, W)
                         out['occ_label'] = occ_label
 
-                        # # debug
-                        # import matplotlib.pyplot as plt
-                        # plt.imshow(occ_label)
-                        # plt.xlabel('+y (leftward)')
-                        # plt.ylabel('+x (forward)')
-                        # plt.colorbar()
-                        # plt.savefig(f'debug_outputs/{current_id}_occ.png', bbox_inches='tight', dpi=150)
-                        # plt.close()
-                        # print("222")
-
-                        # from xtuner.perception_modules.oracle_bev import BEVMaskGenerator
-                        # BEVMaskGenerator.save_vis(traversable_mask=occ_label, save_path=f'debug_outputs/debug_occ_combined_{current_id}.jpg')
-                        # print("222")
                     except:
                         try:
                             traversable_mask, _, occluder_outer, _ = self.oracle_bev_generator.run_sample(
@@ -2364,36 +1940,14 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
                         except Exception as e:
                             print(f"[warning] oracle bev generation failed for sample {sample['token']}: {e}, skipping...")
                             return None
-                    # # debug
-                    # print(f"{combined.shape} at {math.degrees(sample['agent_yaw_hab_rad']):.2f}°")
-                    # BEVMaskGenerator.save_vis(traversable_mask=combined.astype(np.uint8), save_path='debug_outputs/online_debug_occ_combined.jpg')
-                    # exit(0)
-                    # BUG: this may fail in multiworker, not sure here
                     if use_extra_label:
                         occ_field = self._sdf_from_mask(occ_label, eight_neigh=True)  # (H, W) float32
                         distance_field = self._distance_from_mask(
                             occ_label, sample['p_goal'][:2], x_min=-6.4, y_min=-6.4, res=0.2
                         )  # (H, W) float32
-                        # geodesic_field = self._geodesic_distance_from_mask(
-                        #     occ_label, sample['p_goal'][:2], x_min=-6.4, y_min=-6.4, res=0.2
-                        # )  # (H, W) float32
-                        # out['geodesic_field'] = geodesic_field  # (H, W) float32
                         out['distance_field'] = distance_field  # (H, W) float32
                         out['occ_field'] = occ_field  # (H, W) float32
 
-        # # debug 
-        # debug_costmap_path = 'debug_outputs/debug_costmap.npz'
-        # np.savez_compressed(
-        #     debug_costmap_path,
-        #     sdf=occ_field,
-        #     geodesic=geodesic_field,    
-        #     distance=distance_field,
-        #     goal_xy=sample['p_goal'][:2],
-        #     occ_label=occ_label,
-        # )
-        # exit(0)
-
-        # attach extras (ensure tensors for numeric fields)
         for k, v in sample.items():
             if k in ("pano_path", "depth_path", "base_yaw_deg"):
                 continue
@@ -2456,7 +2010,6 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
             if src.size == 0:
                 return dist
             
-            # BUG: sometimes heapq.heappush is not callable??
             if not callable(heapq.heappush):
                 import importlib
                 importlib.reload(heapq)
@@ -2468,7 +2021,6 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
             heapq.heapify(heap)
             while heap:
                 dcur, i, j = heapq.heappop(heap)
-                # if dcur != dist[i, j]:
                 if dcur > dist[i, j] + 1e-6:
                     continue
                 for di, dj, w in moves:
@@ -2494,8 +2046,6 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
 
         signed_s = np.where(free, d_free, -d_blk).astype(np.float32)
 
-        # # --- hinge penalty field ---
-        # occ_penalty = np.maximum(0.0, d0_cells - signed_s) ** 2
         signed_m = signed_s * res
         margin_m = d0_cells * res
         if use_l1:
@@ -2510,53 +2060,6 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
         if return_s:
             return occ_penalty, signed_s
         return occ_penalty
-
-    def _geodesic_distance_from_mask(self, mask_free, goal_xy_m, x_min=-6.4, y_min=-6.4, res=0.2):
-        """
-        mask_free: (H,W) 1/True=free, 0/False=blocked
-        goal_xy_m: (2,) goal in meters (x forward, y left)
-        returns: (H,W) geodesic distance in meters (8-neigh: 1 and sqrt(2))
-                blocked + unreachable are set to Dmax (finite)
-        """
-        free = (np.asarray(mask_free) > 0)
-        H, W = free.shape
-        gx, gy = float(goal_xy_m[0]), float(goal_xy_m[1])
-        gi = int(round((gx - x_min) / res))
-        gj = int(round((gy - y_min) / res))
-        gi = max(0, min(H - 1, gi))
-        gj = max(0, min(W - 1, gj))
-
-        Dmax = float(max(H, W) * math.sqrt(2) * res)
-        dist = np.full((H, W), np.inf, dtype=np.float32)
-
-        if not free[gi, gj]:
-            return np.full((H, W), Dmax, dtype=np.float32)
-
-        dist[gi, gj] = 0.0
-        heap = [(0.0, gi, gj)]
-        s2 = math.sqrt(2.0)
-        moves = [(-1,0,1.0),(1,0,1.0),(0,-1,1.0),(0,1,1.0),
-                (-1,-1,s2),(-1,1,s2),(1,-1,s2),(1,1,s2)]
-
-        while heap:
-            d, i, j = heapq.heappop(heap)
-            # if d != dist[i, j]:
-            if d > dist[i, j] + 1e-6:
-                continue
-            for di, dj, w in moves:
-                ni, nj = i + di, j + dj
-                if ni < 0 or ni >= H or nj < 0 or nj >= W:
-                    continue
-                if not free[ni, nj]:
-                    continue
-                nd = d + w * res
-                if nd < dist[ni, nj]:
-                    dist[ni, nj] = nd
-                    heapq.heappush(heap, (nd, ni, nj))
-
-        dist[~free] = Dmax
-        dist[~np.isfinite(dist)] = Dmax
-        return dist.astype(np.float32)
 
 
     def get_image(self, src):
@@ -2582,14 +2085,8 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
         output_requirement_1 = "Output a single navigation command in the exact format:"
         if variant == "RawChat":
             pass # keep as is
-        elif variant == "RoboPoint":
-            final_destination_xy = sample["p_goal"][:2]
-            meta_action = f"{meta_action[:-1]} ({final_destination_xy[0]:.2f}, {final_destination_xy[1]:.2f})."
-            output_template = f"{output_template[:-1]} (x.xx, y.yy)."
-            output_requirement_2 += " The (x.xx, y.yy) indicates the final destination coordinates in local top-down frame (positive x is front, positive y is left)."
         elif variant == "SingleTokenEmbedding":
 
-            # debug
             m = re.search(r"Move to the (.+?) with a (Small|Big) step", meta_action, flags=re.I)
             region_token = f"[{m.group(1).upper().replace(' ','').replace('-','')}_{m.group(2).upper()}]"
             region_token_to_label = {
@@ -2610,61 +2107,15 @@ class InternVL_V1_5_Dataset_Multiview_PKL(InternVL_V1_5_Dataset_Multiview):
                 '[FRONTRIGHT_SMALL]': 14,
                 '[FRONTRIGHT_BIG]': 15,
             }
-            sample["region_label"] = region_token_to_label[region_token] # explicit class label for LSSAttn
-            # end of debug
+            sample["region_label"] = region_token_to_label[region_token]  # explicit class label
 
-            
             output_requirement_1 = "[TGT]"
             meta_action = ""
             output_template = ""
             output_requirement_2 = ""
 
-        elif variant == "LSSAttn":
-            m = re.search(r"Move to the (.+?) with a (Small|Big) step", meta_action, flags=re.I)
-            region_token = f"[{m.group(1).upper().replace(' ','').replace('-','')}_{m.group(2).upper()}]"
-            region_token_to_label = {
-                '[FRONT_SMALL]': 0,
-                '[FRONT_BIG]': 1,
-                '[FRONTLEFT_SMALL]': 2,
-                '[FRONTLEFT_BIG]': 3,
-                '[LEFT_SMALL]': 4,
-                '[LEFT_BIG]': 5,
-                '[BACKLEFT_SMALL]': 6,
-                '[BACKLEFT_BIG]': 7,
-                '[BACK_SMALL]': 8,
-                '[BACK_BIG]': 9,
-                '[BACKRIGHT_SMALL]': 10,
-                '[BACKRIGHT_BIG]': 11,
-                '[RIGHT_SMALL]': 12,
-                '[RIGHT_BIG]': 13,
-                '[FRONTRIGHT_SMALL]': 14,
-                '[FRONTRIGHT_BIG]': 15,
-            }
-            # meta_action = f"{meta_action[:-1]}" + region_token
-            # output_template = f"{output_template[:-1]} [REGION TOKEN]."
-            output_requirement_1 = "[TGT]"
-            meta_action = ""
-            output_template = ""
-            output_requirement_2 = ""
-            sample["region_label"] = region_token_to_label[region_token] # explicit class label for LSSAttn
         else:
             raise NotImplementedError
-            # meta_action = f"<a> {meta_action} </a> [TGT]"
-            # output_template = "<a> " + output_template + " </a> [TGT]"
-        # prompt = (
-        #     "You are an expert indoor navigation assistant for a mobile robot.\n"
-        #     "You are given four synchronized camera views from the robot:\n"
-        #     "Front view: <image>\n"
-        #     "Left view: <image>\n"
-        #     "Back view: <image>\n"
-        #     "Right view: <image>\n\n"
-        #     f"Instruction: {instr}\n\n"
-        #     f"{output_requirement_1}\n"
-        #     # "Move to the <MOVE_DIR> with a <RANGE_TAG> step.\n"
-        #     f"{output_template}\n" if len(output_template) > 0 else ""
-        #     # "Here <MOVE_DIR> and <RELATIVE_DIR> are discrete directions (e.g., Front, Front Right, Right, Back Right, Back, Back Left, Left, Front Left), and <RANGE_TAG> is either Small or Big.\n"
-        #     f"{output_requirement_2}\n" if len(output_requirement_2) > 0 else ""
-        # )
         prompt = (
             "You are an expert indoor navigation assistant for a mobile robot.\n"
             "You are given four synchronized camera views from the robot:\n"

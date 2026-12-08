@@ -124,16 +124,11 @@ def build_roborefer_prompt(instruction: str, oracle_view: str) -> str:
 
     # Candidate A (default / most confident): RoboPoint-style wording + explicit floor-only bias.
     # Avoids adding the phrase "free space" in the instruction wrapper (see baseline_robopoint.py note).
-    # prompt = (
     #     f"{view_prefix}\n"
     #     "For mobile-base navigation, interpret the target as a reachable point on the floor "
-    #     "(not on tables, shelves, or other elevated surfaces).\n"
     #     "Locate a few points on the floor that best follow the instruction:\n"
     #     f"{instruction}\n"
-    #     "If the target is not clearly visible, return your best guess in this view.\n"
-    #     "Return only the tuple list and no extra explanation.\n"
     #     f"{suffix}"
-    # )
 
     # Candidate B (closer to RoboRefer benchmark prompt style, still floor-biased):
     prompt = (
@@ -141,20 +136,10 @@ def build_roborefer_prompt(instruction: str, oracle_view: str) -> str:
         "Please point out one or more valid points on the floor that best follow the instruction:\n"
         f"{instruction}\n"
         "If the target is not clearly visible, return your best guess in this view.\n"
-        # "Do not choose points on furniture surfaces; choose floor locations only.\n" # Adding this differs from others and also harms the performance
-        # "Return only the tuple list and no extra explanation.\n" # no need to add this, it already does so.
         f"{suffix}"
     )
 
     # Candidate C (more concise / stronger output-format control):
-    # prompt = (
-    #     f"{view_prefix}\n"
-    #     "Task: select a few candidate floor points for mobile navigation that best follow the instruction below.\n"
-    #     f"{instruction}\n"
-    #     "Floor points only. If uncertain, provide your best guess in this view.\n"
-    #     f"{suffix}\n"
-    #     "Output only a Python-style list of tuples."
-    # )
 
     return prompt
 
@@ -320,25 +305,6 @@ class BaselineRoboRefer:
                     status = f"error:{type(e).__name__}"
                     if self.verbose:
                         print(f"[WARN] token={tok} RoboRefer error: {e}", flush=True)
-
-                # # debug...
-                # debug_dir = self.output_dir
-                # os.makedirs(debug_dir, exist_ok=True)
-                # for di, (k, imgp) in enumerate(zip(image_order_keys, images_pil)):
-                #     imgp.save(os.path.join(debug_dir, f"debug_baseline_roborefer_input_{di:02d}_{k}.jpg"))
-                # print("\n[DEBUG] token:", tok)
-                # print("[DEBUG] oracle_view:", oracle_view, f"(yaw_deg={yaw_deg:.2f})")
-                # print("[DEBUG] prompt sent to RoboRefer:\n")
-                # print(prompt)
-                # print("\n[DEBUG] raw RoboRefer output:\n")
-                # print(raw_output)
-                # print("[DEBUG] parsed_points:", pts)
-                # print("[DEBUG] candidate_uvs:", uvs)
-                # print("[DEBUG] candidate_valids:", valids)
-                # print("[DEBUG] candidate_xyzs:", [x.tolist() for x in xyzs])
-                # print(f"[DEBUG] saved img to {debug_dir}/debug_baseline_roborefer_input_XX_{{view}}.jpg")
-                # raise SystemExit(0)
-                # # end of debug
 
                 tokens.append(tok)
                 scenes.append(str(sample.get("scene", "unknown_scene")))

@@ -161,12 +161,10 @@ def build_prompt(
     view_mode: str,
     oracle_view: Optional[str] = None,
 ) -> str:
-    # Prompt variants (swap manually if you want to ablate later):
     # Variant A (RoboPoint-like adapter, current default):
     #   - explicit free-space point request
     #   - exact tuple/normalized output suffix
     # Variant B (RoboRefer/GPT style):
-    #   - "Please point out ..."
     # Variant C (view-selection explicit JSON):
     #   - ask for {"view": "...", "points": [[x,y], ...]}
     #
@@ -393,26 +391,6 @@ class BaselineChatGPT:
                     status = f"error:{type(e).__name__}"
                     if self.verbose:
                         print(f"[WARN] token={tok} GPT error: {e}", flush=True)
-
-                # # debug...
-                # debug_dir = self.output_dir
-                # os.makedirs(debug_dir, exist_ok=True)
-                # for di, (k, imgp) in enumerate(zip(image_order_keys, images_pil)):
-                #     imgp.save(os.path.join(debug_dir, f"debug_baseline_chatgpt_input_{di:02d}_{k}.jpg"))
-                # print("\n[DEBUG] token:", tok)
-                # print("[DEBUG] view_mode:", self.view_mode)
-                # print("[DEBUG] oracle_view:", oracle_view, f"(yaw_deg={yaw_deg:.2f})")
-                # print("[DEBUG] project_view:", project_view)
-                # print("[DEBUG] prompt sent to GPT:\n")
-                # print(prompt)
-                # print("\n[DEBUG] raw GPT output:\n")
-                # print(raw_output)
-                # print("[DEBUG] parsed_points:", pts)
-                # print("[DEBUG] candidate_uvs:", uvs)
-                # print("[DEBUG] candidate_valids:", valids)
-                # print("[DEBUG] candidate_xyzs:", [x.tolist() for x in xyzs])
-                # raise SystemExit(0)
-                # # end of debug
 
                 tokens.append(tok)
                 scenes.append(str(sample.get("scene", "unknown_scene")))

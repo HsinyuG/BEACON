@@ -217,16 +217,6 @@ class ShardedResultSelector:
                 for i in range(n):
                     pred = self._select_one(d, i)
 
-                    # debug...
-                    # print("\n[DEBUG] file:", fpath)
-                    # print("[DEBUG] token:", str(d['token'][i]))
-                    # print("[DEBUG] mode:", self.mode)
-                    # print("[DEBUG] candidate_valid:", np.asarray(d['candidate_valid'][i]).tolist())
-                    # print("[DEBUG] candidate_xyz:", np.asarray(d['candidate_xyz'][i], dtype=np.float32).tolist())
-                    # print("[DEBUG] selected pred:", pred.tolist())
-                    # raise SystemExit(0)
-                    # end of debug
-
                     tokens.append(str(d["token"][i]))
                     scenes.append(str(d["scene"][i]))
                     oracle_views.append(str(d["oracle_view"][i]))

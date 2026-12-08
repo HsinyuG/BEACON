@@ -54,7 +54,6 @@ def build_robopoint_question(instruction: str, view_key: str) -> str:
         f"(front, left, backward, right). This image is the selected view that is most likely "
         f"relevant to the instruction.\n"
         # "Locate a few points in the free space that best follow the instruction:\n"
-        # "Locate a few points that best follow the instruction:\n" # NOTE: tuned, if including "free space", the model performs way worse even in invalid rate. And put this after the view description gives better performance than putting it before.
         "Locate a few points on the floor that best follow the instruction:\n" # best wording found so far
         f"{instruction}\n"
         "If the target is not clearly visible, return your best guess in this view.\n"
@@ -308,25 +307,6 @@ class BaselineRoboPoint:
                     status = f"error:{type(e).__name__}"
                     if self.verbose:
                         print(f"[WARN] token={tok} inference error: {e}", flush=True)
-
-                # # debug...
-                # debug_dir = self.output_dir
-                # os.makedirs(debug_dir, exist_ok=True)
-                # debug_img_path = os.path.join(debug_dir, "debug_baseline_robopoint_input.jpg")
-                # img_pil.save(debug_img_path)
-                # print("\n[DEBUG] token:", tok)
-                # print("[DEBUG] oracle view:", view_key, f"(yaw_deg={yaw_deg:.2f})")
-                # print("[DEBUG] image saved:", debug_img_path)
-                # print("[DEBUG] prompt sent to model:\n")
-                # print(prompt_text if prompt_text else "<empty prompt>")
-                # print("\n[DEBUG] model raw output:\n")
-                # print(output_text if output_text else "<empty output>")
-                # print("\n[DEBUG] parsed points:", pts)
-                # print("[DEBUG] candidate_uvs:", uvs)
-                # print("[DEBUG] candidate_valids:", valids)
-                # print("[DEBUG] candidate_xyzs:", [x.tolist() for x in xyzs])
-                # raise SystemExit(0)
-                # # end of debug
 
                 tokens.append(tok)
                 scenes.append(str(sample.get("scene", "unknown_scene")))

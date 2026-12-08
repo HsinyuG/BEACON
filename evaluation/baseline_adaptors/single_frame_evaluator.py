@@ -6,10 +6,9 @@ from tqdm import tqdm
 
 from baseline_adaptors.sharded_npz_loader import ShardedNPZLoader
 
-# frozen evaluator copied from the /workspace/xtuner/evaluation/metrics/external_metric.py
+# Copy of ExternalMetric (model/xtuner/evaluation/metrics/external_metric.py) for the baselines.
 # sem_hit, geo_hit, invalid rate, snapgeo_hit & meansnapdist
 class ExternalMetric(BaseMetric):
-    # TODO: distance somehow
     def __init__(self, 
                  eps=1e-6, 
                  collect_device='cpu', 
@@ -73,7 +72,6 @@ class ExternalMetric(BaseMetric):
 
         return dist
 
-
     def process(self, data_batch, data_samples):
         data = data_batch["data"]
         A = data['traversable_mask'].to(self.collect_device).bool()  # B,H,W
@@ -123,7 +121,6 @@ class ExternalMetric(BaseMetric):
             sem_hit_15 = (euc_dist_m <= 1.5).sum()
             # ------------------------------------------------------------------------
 
-
             gt = (Ai & Ci) & Bi
             p = pred_aff & Bi
             tp = (p & gt).sum()
@@ -139,7 +136,6 @@ class ExternalMetric(BaseMetric):
             x_clamp = x.clamp(0, H - 1)
             y_clamp = y.clamp(0, W - 1)
 
-
             # ---- NEW: bounded geodesic dist from p_goal (compute once per sample) ----
             thr_m = self.hit_thresholds_m
             rmax_m = max(thr_m)
@@ -153,7 +149,6 @@ class ExternalMetric(BaseMetric):
             seed_i = max(0, min(H - 1, seed_i))
             seed_j = max(0, min(W - 1, seed_j))
             # --------------------------------------------
-
 
             # compute dist on CPU (small neighborhood), then bring back to collect_device
             Ai_cpu = Ai.detach().to("cpu")
@@ -245,42 +240,6 @@ class ExternalMetric(BaseMetric):
                         is_weird = True # likely p_goal is above the mesh ground somehow
             # ------------------------------------------
 
-
-            # # debug for geodesic dist
-            # debug_save_path = 'debug_outputs/1_metric_disc.npz'
-            # np.savez(
-            #     debug_save_path,
-            #     traversable = Ai_cpu.numpy(),
-            #     visible = Bi.detach().to("cpu").numpy(),
-            #     affordance = Ci.detach().to("cpu").numpy(),
-            #     disc_05 = (dist_cpu.numpy() <= (0.5 / self.res)).astype(np.uint8),
-            #     disc_10 = (dist_cpu.numpy() <= (1.0 / self.res)).astype(np.uint8),
-            #     disc_15 = (dist_cpu.numpy() <= (1.5 / self.res)).astype(np.uint8),
-            # )
-            # exit(0)
-            # # end of debug
-
-            # # debug for occlusion
-            # debug_save_path = 'debug_outputs/1_metric_occlusion.npz'
-            # if n_valid == 1:
-            #     cam_idx_save = int(cam_idx)
-            #     uv_save = np.array([int(uu), int(vv)], dtype=np.int32)  # (u,v)
-            # else:
-            #     cam_idx_save = -1
-            #     uv_save = np.array([-1, -1], dtype=np.int32)
-            # if cam_idx_save >= 2 and is_weird:
-            #     np.savez(
-            #         debug_save_path,
-            #         depth=depth[i].detach().to("cpu").numpy(),
-            #         cam_idx=np.int32(cam_idx_save),
-            #         uv=uv_save,
-            #         instr=data["instruction"][i],
-            #         p_goal=p_goal[i].detach().to("cpu").numpy(),
-            #     )
-            #     exit(0)
-            # # end of debug
-
-            # invalid = OOB OR non-traversable
             invalid = (~inb) | (~Ai[x_clamp, y_clamp])
 
             # GeoHit@r: only counts if in-bounds + traversable + within geodesic threshold
@@ -297,7 +256,6 @@ class ExternalMetric(BaseMetric):
             # ---- NEW: invalid count for SnapDist invalid-only mean ----
             invalid_count = coll.clone()
             # ----------------------------------------------------------
-
 
             # ---- NEW: Snap to nearest traversable cell (Ai==1), then SnapGeoHit + SnapDist ----
             Ai_cpu = Ai.detach().to("cpu")
@@ -357,46 +315,6 @@ class ExternalMetric(BaseMetric):
             snap_invalid_count = invalid_count.clone()
             # -------------------------------------------------------------------------------
 
-
-            # # ---- DEBUG DUMP: collect occluded-goal samples for visualization ----
-            # # (comment out this whole block to disable)
-            # if occluded_goal:
-            #     # lazy init to avoid touching __init__
-            #     if not hasattr(self, "_occ_dump"):
-            #         self._occ_dump = []
-
-            #     # fetch raw_img + extra obs masks from data_batch
-            #     raw_img_i = data["raw_img"][i].detach().to("cpu").numpy()  # (4,448,448,3) uint8 (BGR)
-            #     free_ground_i = pred["free_ground_obs"].detach().to("cpu").numpy().astype(np.uint8)  # (128,128)
-            #     free_cam_i = pred["free_cam_obs"].detach().to("cpu").numpy().astype(np.uint8)        # (128,128)
-
-            #     # core masks (128,128) -> uint8 for easier viewing
-            #     trav_i = Ai.detach().to("cpu").numpy().astype(np.uint8)
-            #     vis_i = Bi.detach().to("cpu").numpy().astype(np.uint8)
-            #     aff_i = Ci.detach().to("cpu").numpy().astype(np.uint8)
-
-            #     # pred_xy is K=1 always; keep (2,)
-            #     pred_xy_i = pred_xy[0].detach().to("cpu").numpy().astype(np.float32)  # (2,)
-            #     p_goal_i = p_goal[i].detach().to("cpu").numpy().astype(np.float32)    # (3,)
-            #     pred_aff_i = pred_aff.detach().to("cpu").numpy().astype(np.uint8)          # (128,128)
-
-            #     instr_i = data["instruction"][i]  # keep as python string
-
-            #     self._occ_dump.append(dict(
-            #         raw_img=raw_img_i,
-            #         traversable_mask=trav_i,
-            #         visible_mask=vis_i,
-            #         affordance_mask=aff_i,
-            #         free_ground_obs=free_ground_i,
-            #         free_cam_obs=free_cam_i,
-            #         pred_xy=pred_xy_i,
-            #         p_goal=p_goal_i,
-            #         instruction=instr_i,
-            #         pred_affordance=pred_aff_i,
-            #     ))
-            # # -------------------------------------------------------------------
-
-
             # ---- NEW: subgroup sums for occluded-goal only (keep global sums unchanged) ----
             if occluded_goal:
                 hit_05_occ, hit_10_occ, hit_15_occ = hit_05, hit_10, hit_15
@@ -435,10 +353,8 @@ class ExternalMetric(BaseMetric):
 
             # -------------------------------------------------------------------------------
 
-
             self.results.append(dict(
                 tp=tp.cpu(), fp=fp.cpu(), fn=fn.cpu(),
-                # hit_num=hit.cpu(), 
                 hit_num_05=hit_05.cpu(),
                 hit_num_10=hit_10.cpu(),
                 hit_num_15=hit_15.cpu(),
@@ -480,7 +396,6 @@ class ExternalMetric(BaseMetric):
         tp = sum(r['tp'] for r in results)
         fp = sum(r['fp'] for r in results)
         fn = sum(r['fn'] for r in results)
-        # hit_num = sum(r['hit_num'] for r in results)
         hit_05 = sum(r["hit_num_05"] for r in results)
         hit_10 = sum(r["hit_num_10"] for r in results)
         hit_15 = sum(r["hit_num_15"] for r in results)
@@ -501,10 +416,7 @@ class ExternalMetric(BaseMetric):
         known_num = sum(r['known_num'] for r in results)
 
         iou = (tp.float() / (tp + fp + fn).float().clamp_min(self.eps)).item()
-        # hit_known = (hit_num.float() / known_num.float().clamp_min(self.eps)).item()
         collision_rate = (coll_num.float() / known_num.float().clamp_min(self.eps)).item()
-        # print(f"total hit: {hit_num}, total known: {known_num}, hit_known: {hit_known:.4f}")
-        # return dict(iou=iou, hit_known=hit_known, collision_rate=collision_rate)
         hit_at_05 = (hit_05.float() / known_num.float().clamp_min(self.eps)).item()
         hit_at_10 = (hit_10.float() / known_num.float().clamp_min(self.eps)).item()
         hit_at_15 = (hit_15.float() / known_num.float().clamp_min(self.eps)).item()
@@ -526,7 +438,6 @@ class ExternalMetric(BaseMetric):
         # invalid-only correction severity (denom = invalid count)
         snap_dist_mean_invalid = (snap_dist_sum.float() / snap_invalid_count.float().clamp_min(self.eps)).item()
 
-
         print("\n========== ExternalMetric (GLOBAL) ==========")
         print(f"[Seg/Mask]  IoU={iou:.4f}")
         print(
@@ -541,7 +452,6 @@ class ExternalMetric(BaseMetric):
         )
         print(f"[SnapDist]  invalid_mean={snap_dist_mean_invalid:.4f} m   (expected_all={snap_dist_mean:.4f} m)")
         print("============================================\n")
-
 
         # ---- NEW: occluded-goal subgroup metrics ----
         occ_goal_num = sum(r["occ_goal_num"] for r in results)
@@ -592,8 +502,6 @@ class ExternalMetric(BaseMetric):
         # invalid-only correction severity (occ subset)
         snap_dist_mean_invalid_occ = (snap_dist_sum_occ.float() / snap_invalid_count_occ.float().clamp_min(self.eps)).item()
 
-
-
         print("========== ExternalMetric (GOAL OCCLUDED SUBSET) ==========")
         print(f"[OccRatio]  {occ_ratio:.4f}   (occ={int(occ_goal_num)}/{total_samples})")
         print(
@@ -609,41 +517,6 @@ class ExternalMetric(BaseMetric):
         print(f"[SnapDist]  invalid_mean={snap_dist_mean_invalid_occ:.4f} m   (expected_all={snap_dist_mean_occ:.4f} m)")
         print("==========================================================\n")
         # -------------------------------------------
-
-        # # ---- DEBUG DUMP: write all occluded-goal samples in one NPZ ----
-        # # (comment out this whole block to disable)
-        # if hasattr(self, "_occ_dump") and len(self._occ_dump) > 0:
-        #     # out_path = "debug_outputs/2_miss_when_occ_debug.npz"
-        #     out_path = "/workspace/debug_outputs/2_miss_when_occ_debug.npz"
-
-        #     raw_imgs = np.stack([d["raw_img"] for d in self._occ_dump], axis=0)  # (N,4,448,448,3)
-        #     trav = np.stack([d["traversable_mask"] for d in self._occ_dump], axis=0)  # (N,128,128)
-        #     vis = np.stack([d["visible_mask"] for d in self._occ_dump], axis=0)       # (N,128,128)
-        #     aff = np.stack([d["affordance_mask"] for d in self._occ_dump], axis=0)    # (N,128,128)
-        #     free_ground = np.stack([d["free_ground_obs"] for d in self._occ_dump], axis=0)  # (N,128,128)
-        #     free_cam = np.stack([d["free_cam_obs"] for d in self._occ_dump], axis=0)        # (N,128,128)
-
-        #     pred_xy = np.stack([d["pred_xy"] for d in self._occ_dump], axis=0)  # (N,2)
-        #     p_goal_np = np.stack([d["p_goal"] for d in self._occ_dump], axis=0) # (N,3)
-        #     instr = np.array([d["instruction"] for d in self._occ_dump], dtype=object)  # (N,)
-        #     pred_aff = np.stack([d["pred_affordance"] for d in self._occ_dump], axis=0)  # (N,128,128)
-
-        #     np.savez_compressed(
-        #         out_path,
-        #         raw_img=raw_imgs,
-        #         traversable_mask=trav,
-        #         visible_mask=vis,
-        #         affordance_mask=aff,
-        #         free_ground_obs=free_ground,
-        #         free_cam_obs=free_cam,
-        #         pred_xy=pred_xy,
-        #         p_goal=p_goal_np,
-        #         instruction=instr,
-        #         pred_affordance=pred_aff,
-        #     )
-        #     print(f"[DEBUG] saved debug at: {out_path} (N={len(self._occ_dump)})")
-        # # -----------------------------------------------------------------
-
 
         return dict(
             iou=iou,

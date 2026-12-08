@@ -242,16 +242,6 @@ class ShardedNPZEvaluator:
                 data_samples = self._make_data_sample_from_xyz(pred_xyz, A)
                 self.metric_evaluator.process(data_batch, data_samples)
 
-            # debug...
-            # print("\n[DEBUG] token:", tok)
-            # print("[DEBUG] mode:", self.mode)
-            # print("[DEBUG] match_mode:", self.match_mode)
-            # print("[DEBUG] candidate_valid:", cand_valid.tolist())
-            # print("[DEBUG] candidate_xyz:", cand_xyz.tolist())
-            # print("[DEBUG] preds_to_eval:", [np.asarray(p).tolist() for p in preds_to_eval])
-            # raise SystemExit(0)
-            # end of debug
-
             if self.match_mode == "token" and self.mode != "all" and len(remaining) == 0:
                 break
 
