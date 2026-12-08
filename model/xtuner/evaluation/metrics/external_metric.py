@@ -789,12 +789,17 @@ class ExternalMetric(BaseMetric):
                  hit_thresholds_m=[0.5, 1.0, 1.5],
                  res=0.1,
                  half_xy=6.4,
+                 save_path=None,
+                 dump_occluded=False,
                  **kwargs):
         super().__init__(collect_device=collect_device, prefix=prefix)
         self.eps = eps
         self.hit_thresholds_m = hit_thresholds_m
         self.res = res
         self.half_xy = half_xy
+        self.save_path = save_path          # predictions.npz, read by tools/visualize_predictions.py
+        self.dump_occluded = dump_occluded  # debug: also dump inputs of occluded-goal samples
+        self._preds = []
 
     @staticmethod
     def _bounded_geodesic_dist_cells(Ai_cpu: torch.Tensor, si: int, sj: int, rmax_cells: float) -> torch.Tensor:
@@ -885,6 +890,7 @@ class ExternalMetric(BaseMetric):
             pred_xy = pred['pred_xy'].to(self.collect_device).float()  # 2 or N x 2
             if pred_xy.dim() == 1:
                 pred_xy = pred_xy.view(1, 2)
+            self._preds.append((data["token"][i], pred_xy[0].cpu().numpy(), pred_aff.cpu().numpy()))
             
             # ---- NEW: SemHit (Euclidean in meters, independent of traversability) ----
             gt_xy_m = p_goal[i, 0:2]  # (2,) in meters (x_fwd, y_left)
@@ -1131,8 +1137,7 @@ class ExternalMetric(BaseMetric):
 
 
             # ---- DEBUG DUMP: collect occluded-goal samples for visualization ----
-            # (comment out this whole block to disable)
-            if occluded_goal:
+            if self.dump_occluded and occluded_goal:
                 # lazy init to avoid touching __init__
                 if not hasattr(self, "_occ_dump"):
                     self._occ_dump = []
@@ -1382,11 +1387,17 @@ class ExternalMetric(BaseMetric):
         print("==========================================================\n")
         # -------------------------------------------
 
+        if self.save_path:
+            tokens, xy, aff = zip(*self._preds)
+            np.savez_compressed(self.save_path, token=np.array(tokens, dtype=object),
+                                pred_xy=np.stack(xy).astype(np.float32),
+                                pred_affordance=np.stack(aff).astype(np.uint8))
+            print(f"Saved predictions to {self.save_path}")
+        self._preds = []
+
         # ---- DEBUG DUMP: write all occluded-goal samples in one NPZ ----
-        # (comment out this whole block to disable)
         if hasattr(self, "_occ_dump") and len(self._occ_dump) > 0:
-            # out_path = "debug_outputs/2_miss_when_occ_debug.npz"
-            out_path = "/workspace/debug_outputs/2_miss_when_occ_debug.npz"
+            out_path = os.path.join(os.path.dirname(self.save_path or "."), "occluded_debug.npz")
 
             raw_imgs = np.stack([d["raw_img"] for d in self._occ_dump], axis=0)  # (N,4,448,448,3)
             trav = np.stack([d["traversable_mask"] for d in self._occ_dump], axis=0)  # (N,128,128)

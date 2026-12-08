@@ -24,7 +24,7 @@ import os
 #   export BEACON_DATA_ROOT=/your/data ; export BEACON_MODEL_ROOT=/your/models
 BEACON_DATA_ROOT = os.environ.get("BEACON_DATA_ROOT", "/data")
 BEACON_MODEL_ROOT = os.environ.get("BEACON_MODEL_ROOT", "/model")
-BEACON_WORK_ROOT = os.environ.get("BEACON_WORK_ROOT", "/workspace")  # code/work_dir bind-mount; Stage-2 load_from base
+BEACON_WORK_ROOT = os.environ.get("BEACON_WORK_ROOT", "/workspace")  # outputs root: work_dir/<config>/ is created here
 
 #######################################################################
 #                          PART 1  Settings                           #
@@ -142,7 +142,7 @@ if 'mini' in pkl_path:
     mini_tag = 'mini'
 elif 'overfit' in pkl_path:
     mini_tag = 'overfit'
-work_dir = f'work_dir/{log_name}_PE3D_{use_pe3d}_batch{batch_size}x{int(accumulative_counts)}_lr{lr}x{int(finetune_head_lr_mult)}_epoch{num_epoch_budget}_fromnone_{mini_tag}'
+work_dir = f'{BEACON_WORK_ROOT}/work_dir/{log_name}_PE3D_{use_pe3d}_batch{batch_size}x{int(accumulative_counts)}_lr{lr}x{int(finetune_head_lr_mult)}_epoch{num_epoch_budget}_fromnone_{mini_tag}'
 
 # class balance optional
 region_cls_freq = None
@@ -415,6 +415,6 @@ test_dataloader = dict(
 
 test_evaluator = dict(
     type=ExternalMetric, 
-    save_path=f"{work_dir}/val_seen_{output_mode}_overfit.npz"
+    save_path=f"{work_dir}/predictions.npz"
 )
 test_cfg = dict(type="TestLoop")

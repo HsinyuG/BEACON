@@ -143,6 +143,11 @@ class AffordanceHead(BaseModule):
         variant=None,
     ):
         super().__init__()
+        # The point-regression MLP (mlpxy / attnxy variants) was called
+        # `bev_cross_attn_xy_head` when the paper checkpoints were trained. It is
+        # named `bev_xy_head` here because mlpxy uses no cross-attention; rename
+        # old keys on load so those checkpoints still load into this layer.
+        self._register_load_state_dict_pre_hook(self._rename_legacy_xy_head_keys)
         self.grid_config = grid_config
         self.input_size = input_size
         self.collapse_z = collapse_z
@@ -166,7 +171,10 @@ class AffordanceHead(BaseModule):
             # DINOv2 is loaded with source="local" from a clone of
             # facebookresearch/dinov2 named `facebookresearch_dinov2_main` under
             # BEACON_DINOV2_ROOT (defaults to the original container layout).
-            dinov2_root = os.environ.get("BEACON_DINOV2_ROOT", "/model/DINOv2")
+            dinov2_root = os.environ.get(
+                "BEACON_DINOV2_ROOT",
+                os.path.join(os.environ.get("BEACON_MODEL_ROOT", "/model"), "DINOv2"),
+            )
             os.environ["TORCH_HOME"] = dinov2_root  # so hub looks for checkpoints here
             self.backbone = torch.hub.load(
                 os.path.join(dinov2_root, "facebookresearch_dinov2_main"),
@@ -2143,6 +2151,12 @@ class AffordanceHead(BaseModule):
 
         bev = self.point_encoder(vol_xyz)  # (B,256,Dx,Dy)
         return bev
+
+    @staticmethod
+    def _rename_legacy_xy_head_keys(state_dict, prefix, *args, **kwargs):
+        old, new = prefix + "bev_cross_attn_xy_head.", prefix + "bev_xy_head."
+        for key in [k for k in state_dict if k.startswith(old)]:
+            state_dict[new + key[len(old):]] = state_dict.pop(key)
 
     @staticmethod
     def prepare_free_obs(
