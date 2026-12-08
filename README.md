@@ -200,6 +200,8 @@ package (Apache-2.0, see `evaluation/robopoint/LICENSE`).
 
 </details>
 
+<a id="training"></a>
+
 ## 🧑‍💻 Training
 
 <details>
@@ -270,7 +272,7 @@ hf download HsinyuG/BEACON --include "ablations/${NAME}_/*" --local-dir $BEACON_
 xtuner test $CFG/$NAME.py --checkpoint $BEACON_MODEL_ROOT/beacon/ablations/${NAME}_/iter_18779.pth
 ```
 
-To retrain a row, run `xtuner train` on its config as in [Training](#-training);
+To retrain a row, run `xtuner train` on its config as in [Training](#training);
 Stage-2 rows need the Stage-1 checkpoint with the same `PE3D` setting.
 
 </details>
